@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '../context/AuthProvider';
 import type { AppUser, Machine } from '../types';
@@ -16,8 +16,8 @@ import {
   fixturePeriods,
 } from './reportFixture';
 
-/** Machine cards show the same downtime the downloadable report prints for
- *  that machine and period. Checked against the shared report fixture, which
+/** A machine's History tab offers its downtime, which is the same downtime
+ *  the downloadable report prints for that machine and period. Checked against the shared report fixture, which
  *  holds repaired breakdowns, one spanning a month boundary, and a machine
  *  that is down right now. */
 const testState = vi.hoisted(() => ({
@@ -127,7 +127,15 @@ describe('machineDowntime matches the report', () => {
   });
 });
 
-describe('machine card downtime', () => {
+/** Opens a machine's History, then its Downtime option. */
+function openDowntime(name: string): HTMLElement {
+  fireEvent.click(within(card(name)).getByRole('button', { name: /History/ }));
+  const panel = screen.getByRole('dialog');
+  fireEvent.click(within(panel).getByRole('radio', { name: 'Downtime' }));
+  return within(panel).getByTestId('machine-downtime');
+}
+
+describe('machine downtime in History', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     signInAsMia();
@@ -139,13 +147,31 @@ describe('machine card downtime', () => {
     vi.useRealTimers();
   });
 
-  it('shows each machine the hours, breakdowns, and availability the same-month report prints', () => {
+  it('keeps downtime off the card face', () => {
     render(<Maintenance />);
+    for (const machine of fixtureMachines) {
+      expect(within(card(machine.name)).queryByTestId('machine-downtime')).toBeNull();
+    }
+  });
+
+  it('opens History on the maintenance log, with Downtime as the other option', () => {
+    render(<Maintenance />);
+    fireEvent.click(within(card(fixtureMachines[0].name)).getByRole('button', { name: /History/ }));
+    const panel = screen.getByRole('dialog');
+    const options = within(within(panel).getByRole('radiogroup', { name: 'History to show' }))
+      .getAllByRole('radio');
+    expect(options.map((o) => o.textContent)).toEqual(['Maintenance log', 'Downtime']);
+    expect(options[0]).toHaveAttribute('aria-checked', 'true');
+    expect(within(panel).queryByTestId('machine-downtime')).toBeNull();
+  });
+
+  it('shows each machine the hours, breakdowns, and availability the same-month report prints', () => {
     const rows = reportRows(currentMonthPeriod(fixtureNow), fixtureNow);
     expect(rows.length).toBeGreaterThan(0);
 
     for (const machine of fixtureMachines) {
-      const section = within(card(machine.name)).getByTestId('machine-downtime');
+      render(<Maintenance />);
+      const section = openDowntime(machine.name);
       const row = rows.find((r) => r.name === machine.name);
       const hours = within(section).getByTestId('machine-downtime-hours');
       if (row) {
@@ -154,48 +180,34 @@ describe('machine card downtime', () => {
         expect(section).toHaveTextContent(
           `${n} breakdown${n === 1 ? '' : 's'} · ${formatPercent(row.availability)} available`,
         );
+        // Each breakdown is listed with its share of the month.
+        expect(within(section).getAllByRole('listitem')).toHaveLength(n);
+        for (const incident of row.incidents) {
+          expect(section).toHaveTextContent(formatHours(incident.hoursInPeriod));
+        }
       } else {
         expect(hours).toHaveTextContent('No downtime');
         expect(section).toHaveTextContent('0 breakdowns · 100% available');
+        expect(within(section).queryAllByRole('listitem')).toHaveLength(0);
       }
-    }
-  });
-
-  it('names the period and the span the figures cover', () => {
-    render(<Maintenance />);
-    for (const machine of fixtureMachines) {
-      const section = within(card(machine.name)).getByTestId('machine-downtime');
       expect(within(section).getByTestId('machine-downtime-period')).toHaveTextContent('October 2026');
       expect(within(section).getByTestId('machine-downtime-range')).toHaveTextContent(
-        '1 Oct 2026 – 8 Oct 2026, 12:00',
+        `1 Oct 2026 – 8 Oct 2026, 12:00${machine.status === 'down' ? ', still counting' : ''}. Same figures as the October 2026 report.`,
       );
-      expect(section).toHaveTextContent('Same figures as the October 2026 report.');
+      cleanup();
     }
   });
 
-  it('marks a machine that is still down as still counting', () => {
+  it('keeps accruing while it is open', () => {
     render(<Maintenance />);
     const down = fixtureMachines.find((m) => m.status === 'down')!;
-    expect(within(card(down.name)).getByTestId('machine-downtime-range')).toHaveTextContent(
-      'still counting',
-    );
-    const up = fixtureMachines.find((m) => m.status !== 'down')!;
-    expect(within(card(up.name)).getByTestId('machine-downtime-range')).not.toHaveTextContent(
-      'still counting',
-    );
-  });
-
-  it('keeps accruing while the page is open', () => {
-    render(<Maintenance />);
-    const down = fixtureMachines.find((m) => m.status === 'down')!;
-    const before = machineDowntime(down, currentMonthPeriod(fixtureNow), fixtureNow).hours;
+    const section = openDowntime(down.name);
     act(() => {
       vi.advanceTimersByTime(3 * 3_600_000);
     });
     const later = new Date(fixtureNow.getTime() + 3 * 3_600_000);
     const after = reportRows(currentMonthPeriod(later), later).find((r) => r.name === down.name)!;
-    expect(after.hours).toBeCloseTo(before + 3, 6);
-    expect(within(card(down.name)).getByTestId('machine-downtime-hours')).toHaveTextContent(
+    expect(within(section).getByTestId('machine-downtime-hours')).toHaveTextContent(
       `${formatHours(after.hours)} down`,
     );
   });
@@ -203,12 +215,10 @@ describe('machine card downtime', () => {
   it('rolls over to the new month on the 1st', () => {
     vi.setSystemTime(new Date(2026, 9, 31, 23, 59, 30));
     render(<Maintenance />);
+    const section = openDowntime(fixtureMachines[0].name);
     act(() => {
       vi.advanceTimersByTime(60_000);
     });
-    const name = fixtureMachines[0].name;
-    expect(
-      within(card(name)).getByTestId('machine-downtime-period'),
-    ).toHaveTextContent('November 2026');
+    expect(within(section).getByTestId('machine-downtime-period')).toHaveTextContent('November 2026');
   });
 });

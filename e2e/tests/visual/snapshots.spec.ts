@@ -72,22 +72,13 @@ test.describe('signed in', () => {
     await page.goto('/maintenance');
     // Search down to the seeded machine: other tests add and remove machines,
     // and only this one is never mutated. Its history is empty, so the card
-    // carries no relative date that could drift from one run to the next,
-    // beyond the downtime period, masked below.
+    // carries no relative date that could drift from one run to the next.
     await page.getByRole('searchbox', { name: 'Search machines' }).fill(SEEDED.machine);
     const card = page.locator('article').filter({ hasText: SEEDED.machine });
     await expect(card).toHaveCount(1);
     await page.addStyleTag({ content: FREEZE_ANIMATIONS });
 
-    // The downtime section names the current month and the minute it counts
-    // to; both change with the clock, so they are masked.
-    await expect(card).toHaveScreenshot('machine-card.png', {
-      maxDiffPixelRatio: 0.02,
-      mask: [
-        card.getByTestId('machine-downtime-period'),
-        card.getByTestId('machine-downtime-range'),
-      ],
-    });
+    await expect(card).toHaveScreenshot('machine-card.png', { maxDiffPixelRatio: 0.02 });
   });
 
   test('the appearance settings page', async ({ page }) => {

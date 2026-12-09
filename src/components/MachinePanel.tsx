@@ -2,9 +2,19 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import type { Machine, MaintenanceHistoryRecord, MaintenanceProcedure } from '../types';
 import { formatDate } from '../lib/format';
 import { maintenanceAttribution } from '../lib/maintenanceLog';
+import { machineDowntime } from '../lib/reportData';
+import { formatHours, formatPercent } from '../lib/reportFormat';
+import {
+  currentMonthPeriod,
+  formatReportDate,
+  formatReportDateTime,
+  periodLabel,
+  periodRange,
+} from '../lib/reportPeriods';
+import { useNow } from '../hooks/useNow';
 import { SidePanel, PanelTabs } from './SidePanel';
 import { DimRule } from './Drafting';
-import { IconEdit, IconNote, IconPlus, IconTrash } from './icons';
+import { IconClock, IconEdit, IconNote, IconPlus, IconTrash } from './icons';
 
 export type MachinePanelTab = 'history' | 'procedures' | 'details';
 
@@ -171,6 +181,124 @@ function HistoryTimeline({ history }: { history: MaintenanceHistoryRecord[] }) {
   );
 }
 
+/** This month's downtime for one machine: the report's own per-machine
+ *  calculation (`machineDowntime`) and formatters, for the period the Reports
+ *  page opens on, so these figures match that report for this machine. */
+function DowntimeHistory({ machine }: { machine: Machine }) {
+  // Ticks each minute so a machine that is down right now keeps accruing.
+  const now = useNow(60_000);
+  const period = currentMonthPeriod(now);
+  const row = machineDowntime(machine, period, now);
+  const breakdowns = row.incidents.length;
+  const ongoing = row.incidents.some((incident) => incident.ongoing);
+  const label = periodLabel(period);
+
+  return (
+    <section className="space-y-3" data-testid="machine-downtime" aria-label="Machine downtime">
+      <DimRule
+        label={
+          <span className="inline-flex items-center gap-1.5">
+            <IconClock className="h-3.5 w-3.5" /> Downtime
+          </span>
+        }
+        value={<span data-testid="machine-downtime-period">{label}</span>}
+      />
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+        <span
+          data-testid="machine-downtime-hours"
+          className={`readout text-lg font-bold ${
+            breakdowns === 0
+              ? 'text-slate-600 dark:text-slate-300'
+              : ongoing
+                ? 'text-danger dark:text-red-300'
+                : 'text-ink dark:text-slate-50'
+          }`}
+        >
+          {breakdowns === 0 ? 'No downtime' : `${formatHours(row.hours)} down`}
+        </span>
+        <span className="readout text-xs text-slate-500 dark:text-slate-400">
+          {breakdowns} breakdown{breakdowns === 1 ? '' : 's'} · {formatPercent(row.availability)}{' '}
+          available
+        </span>
+      </p>
+      <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="machine-downtime-range">
+        {formatReportDate(periodRange(period).start)} – {formatReportDateTime(now)}
+        {ongoing ? ', still counting' : ''}. Same figures as the {label} report.
+      </p>
+      {breakdowns > 0 && (
+        <ol className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+          {row.incidents.map((incident) => (
+            <li key={incident.startedAt.getTime()} className="space-y-0.5 py-2 text-sm">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="readout text-slate-700 dark:text-slate-200">
+                  {formatReportDateTime(incident.startedAt)} →{' '}
+                  {incident.endedAt ? (
+                    formatReportDateTime(incident.endedAt)
+                  ) : (
+                    <span className="text-danger dark:text-red-300">Still down</span>
+                  )}
+                </span>
+                <span className="readout shrink-0 font-semibold text-ink dark:text-slate-100">
+                  {formatHours(incident.hoursInPeriod)}
+                </span>
+              </div>
+              {incident.reason && (
+                <p className="break-words text-slate-600 dark:text-slate-300">{incident.reason}</p>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+type HistoryView = 'maintenance' | 'downtime';
+
+const HISTORY_VIEWS: ReadonlyArray<{ value: HistoryView; label: string }> = [
+  { value: 'maintenance', label: 'Maintenance log' },
+  { value: 'downtime', label: 'Downtime' },
+];
+
+/** The History tab: the maintenance log by default, or this month's downtime. */
+function HistoryTab({ machine }: { machine: Machine }) {
+  const [view, setView] = useState<HistoryView>('maintenance');
+  return (
+    <div className="space-y-5">
+      <div
+        role="radiogroup"
+        aria-label="History to show"
+        className="grid grid-cols-2 gap-0 rounded border border-slate-200/70 bg-white/45 p-1 dark:border-slate-800/80 dark:bg-slate-900/55"
+      >
+        {HISTORY_VIEWS.map((option) => {
+          const active = view === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setView(option.value)}
+              className={`rounded-sm px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none ${
+                active
+                  ? 'bg-primary text-white shadow-sm hc:outline-2 hc:outline-current'
+                  : 'text-slate-600 hover:text-ink dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+      {view === 'maintenance' ? (
+        <HistoryTimeline history={machine.maintenanceHistory} />
+      ) : (
+        <DowntimeHistory machine={machine} />
+      )}
+    </div>
+  );
+}
+
 function SpecLine({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline gap-2 py-1.5 text-sm">
@@ -236,7 +364,7 @@ export function MachinePanel({
     >
       {machine && (
         <div id="machine-panel-tabpanel" role="tabpanel" aria-labelledby={`machine-panel-tab-${tab}`}>
-          {tab === 'history' && <HistoryTimeline key={machine.id} history={machine.maintenanceHistory} />}
+          {tab === 'history' && <HistoryTab key={machine.id} machine={machine} />}
 
           {tab === 'procedures' && (
             <div className="space-y-4">

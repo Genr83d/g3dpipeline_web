@@ -306,7 +306,7 @@ test.describe('machine status', () => {
   });
 });
 
-test("shows this month's downtime on the machine card", async ({ page }) => {
+test("shows this month's downtime under the machine's History", async ({ page }) => {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   // A 90-minute repaired breakdown that ended half an hour ago, wholly inside
@@ -343,7 +343,16 @@ test("shows this month's downtime on the machine card", async ({ page }) => {
   });
 
   await page.goto('/maintenance');
-  const downtime = machineCard(page, name).getByTestId('machine-downtime');
+  // Not on the card face: History holds it, as the second option.
+  await expect(machineCard(page, name).getByTestId('machine-downtime')).toHaveCount(0);
+  await machineCard(page, name).getByRole('button', { name: /History/ }).click();
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('radio', { name: 'Maintenance log' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await panel.getByRole('radio', { name: 'Downtime' }).click();
+  const downtime = panel.getByTestId('machine-downtime');
   const monthName = now.toLocaleString('en-US', { month: 'long' });
   await expect(downtime.getByTestId('machine-downtime-period')).toHaveText(
     `${monthName} ${now.getFullYear()}`,
@@ -352,8 +361,14 @@ test("shows this month's downtime on the machine card", async ({ page }) => {
   await expect(downtime).toContainText('1 breakdown');
   await expect(downtime).toContainText(`Same figures as the ${monthName} ${now.getFullYear()} report.`);
 
+  await expect(downtime.getByRole('listitem')).toHaveCount(1);
+  await expect(downtime).toContainText('Jammed feeder');
+  await expect(downtime).toContainText('1.5 h');
+
   // A machine with no breakdown says so, for the same period.
-  await expect(
-    machineCard(page, SEEDED.machine).getByTestId('machine-downtime-hours'),
-  ).toHaveText('No downtime');
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await machineCard(page, SEEDED.machine).getByRole('button', { name: /History/ }).click();
+  await panel.getByRole('radio', { name: 'Downtime' }).click();
+  await expect(panel.getByTestId('machine-downtime-hours')).toHaveText('No downtime');
 });
