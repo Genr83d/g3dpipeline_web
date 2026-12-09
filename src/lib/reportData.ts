@@ -612,52 +612,75 @@ function incidentsOf(machine: Machine): RawIncident[] {
   return repaired;
 }
 
+/** One machine's downtime over a range, exactly as the report's "Machine
+ *  downtime" section counts it. Breakdowns repaired inside the range add their
+ *  full length to `repairHours`, which feeds the report's mean time to repair. */
+function downtimeRowFor(
+  machine: Machine,
+  range: ReportRange,
+  asOf: Date,
+  repairHours: number[],
+): MachineDowntimeRow {
+  const elapsedMs = asOf.getTime() - range.start.getTime();
+  const incidents = incidentsOf(machine)
+    // Overlaps the period: started before it ends and was still down after it
+    // began. A breakdown that is still open counts as down until `asOf`.
+    .filter((i) => i.start < asOf && (i.end ?? asOf) > range.start)
+    .sort((a, b) => a.start.getTime() - b.start.getTime())
+    .map((i) => {
+      const from = Math.max(i.start.getTime(), range.start.getTime());
+      const to = Math.min((i.end ?? asOf).getTime(), asOf.getTime());
+      if (i.end !== null && inRange(i.end, range)) {
+        repairHours.push((i.end.getTime() - i.start.getTime()) / HOUR_MS);
+      }
+      return {
+        ms: Math.max(0, to - from),
+        row: {
+          startedAt: i.start,
+          endedAt: i.end,
+          ongoing: i.end === null || i.end >= asOf,
+          hoursInPeriod: Math.max(0, to - from) / HOUR_MS,
+          reason: i.reason.trim(),
+          reportedByName: i.reportedByName.trim() || UNRECORDED_PERSON_LABEL,
+          repairedByName: i.repairedByName.trim(),
+          assignedToName: i.assignedToName.trim(),
+        } satisfies DowntimeIncidentRow,
+      };
+    });
+  const downMs = incidents.reduce((sum, i) => sum + i.ms, 0);
+  return {
+    name: machine.name,
+    location: machine.location,
+    incidents: incidents.map((i) => i.row),
+    hours: downMs / HOUR_MS,
+    availability: elapsedMs > 0 ? Math.max(0, 1 - downMs / elapsedMs) : null,
+  };
+}
+
+/** A machine's downtime for a report period, as of `now` — the same row the
+ *  downloadable report prints for that machine and period. A machine with no
+ *  breakdown in the period comes back with no incidents and 0 hours (the
+ *  report leaves such machines out of its table). */
+export function machineDowntime(
+  machine: Machine,
+  period: ReportPeriod,
+  now: Date,
+): MachineDowntimeRow {
+  const range = periodRange(period);
+  return downtimeRowFor(machine, range, asOfFor(range, now), []);
+}
+
 function buildDowntime(
   machines: readonly Machine[],
   range: ReportRange,
   now: Date,
 ): DowntimeSummary {
   const asOf = asOfFor(range, now);
-  const elapsedMs = asOf.getTime() - range.start.getTime();
   const repairHours: number[] = [];
 
   const rows: MachineDowntimeRow[] = [...machines]
     .sort((a, b) => compareText(a.name, b.name))
-    .map((machine) => {
-      const incidents = incidentsOf(machine)
-        // Overlaps the period: started before it ends and was still down after it
-        // began. A breakdown that is still open counts as down until `asOf`.
-        .filter((i) => i.start < asOf && (i.end ?? asOf) > range.start)
-        .sort((a, b) => a.start.getTime() - b.start.getTime())
-        .map((i) => {
-          const from = Math.max(i.start.getTime(), range.start.getTime());
-          const to = Math.min((i.end ?? asOf).getTime(), asOf.getTime());
-          if (i.end !== null && inRange(i.end, range)) {
-            repairHours.push((i.end.getTime() - i.start.getTime()) / HOUR_MS);
-          }
-          return {
-            ms: Math.max(0, to - from),
-            row: {
-              startedAt: i.start,
-              endedAt: i.end,
-              ongoing: i.end === null || i.end >= asOf,
-              hoursInPeriod: Math.max(0, to - from) / HOUR_MS,
-              reason: i.reason.trim(),
-              reportedByName: i.reportedByName.trim() || UNRECORDED_PERSON_LABEL,
-              repairedByName: i.repairedByName.trim(),
-              assignedToName: i.assignedToName.trim(),
-            } satisfies DowntimeIncidentRow,
-          };
-        });
-      const downMs = incidents.reduce((sum, i) => sum + i.ms, 0);
-      return {
-        name: machine.name,
-        location: machine.location,
-        incidents: incidents.map((i) => i.row),
-        hours: downMs / HOUR_MS,
-        availability: elapsedMs > 0 ? Math.max(0, 1 - downMs / elapsedMs) : null,
-      };
-    })
+    .map((machine) => downtimeRowFor(machine, range, asOf, repairHours))
     .filter((row) => row.incidents.length > 0);
 
   // Summed from milliseconds, once, so the total never depends on the order

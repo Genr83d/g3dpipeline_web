@@ -67,6 +67,11 @@ export function formatReportDateTime(d: Date): string {
   return `${formatReportDate(d)}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** The calendar month `now` falls in. */
+export function currentMonthPeriod(now: Date): ReportPeriod {
+  return { kind: 'month', year: now.getFullYear(), month: now.getMonth() + 1 };
+}
+
 export function periodRange(period: ReportPeriod): ReportRange {
   switch (period.kind) {
     case 'month':

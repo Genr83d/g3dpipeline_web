@@ -1,7 +1,7 @@
 import { test, expect, storageStatePath } from '../support/fixtures';
 import { SEEDED, uniqueName } from '../support/seed';
 import { createCleanup } from '../support/cleanup';
-import { listDocuments } from '../support/emulator';
+import { addDocument, listDocuments } from '../support/emulator';
 
 /** P1. Machines CRUD plus the procedure checklist and the maintenance log
  *  that depends on it. */
@@ -304,4 +304,56 @@ test.describe('machine status', () => {
       await expect(card.getByTestId('machine-down-pill')).toHaveCount(0);
     });
   });
+});
+
+test("shows this month's downtime on the machine card", async ({ page }) => {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // A 90-minute repaired breakdown that ended half an hour ago, wholly inside
+  // the current month — unless the month is younger than that.
+  test.skip(now.getTime() - monthStart.getTime() < 3 * 3_600_000, 'month too young');
+  const repairedAt = new Date(now.getTime() - 30 * 60_000);
+  const downSince = new Date(repairedAt.getTime() - 90 * 60_000);
+
+  const name = uniqueName(CREATED_PREFIX);
+  cleanup.track('machines', name);
+  await addDocument('machines', {
+    name,
+    location: 'E2E Bay',
+    notes: '',
+    procedures: [],
+    maintenanceHistory: [],
+    status: 'operational',
+    downtimeHistory: [
+      {
+        downSince,
+        repairedAt,
+        reason: 'Jammed feeder',
+        reportedByName: 'E2E',
+        repairedByName: 'E2E',
+        assignedToName: '',
+      },
+    ],
+    createdAt: downSince,
+    createdByUid: 'e2e',
+    createdByName: 'E2E',
+    updatedAt: repairedAt,
+    updatedByUid: 'e2e',
+    updatedByName: 'E2E',
+  });
+
+  await page.goto('/maintenance');
+  const downtime = machineCard(page, name).getByTestId('machine-downtime');
+  const monthName = now.toLocaleString('en-US', { month: 'long' });
+  await expect(downtime.getByTestId('machine-downtime-period')).toHaveText(
+    `${monthName} ${now.getFullYear()}`,
+  );
+  await expect(downtime.getByTestId('machine-downtime-hours')).toHaveText('1.5 h down');
+  await expect(downtime).toContainText('1 breakdown');
+  await expect(downtime).toContainText(`Same figures as the ${monthName} ${now.getFullYear()} report.`);
+
+  // A machine with no breakdown says so, for the same period.
+  await expect(
+    machineCard(page, SEEDED.machine).getByTestId('machine-downtime-hours'),
+  ).toHaveText('No downtime');
 });

@@ -23,6 +23,7 @@ import {
   IconCheck,
   IconClose,
   IconAlert,
+  IconClock,
   IconCloudOff,
   IconEdit,
   IconHistory,
@@ -61,6 +62,17 @@ import {
 } from '../services/machineService';
 import { actorDisplayName, userDisplayName } from '../lib/userName';
 import { maintenanceAttribution, type MaintenanceWorker } from '../lib/maintenanceLog';
+import { machineDowntime, type MachineDowntimeRow } from '../lib/reportData';
+import { formatHours, formatPercent } from '../lib/reportFormat';
+import {
+  currentMonthPeriod,
+  formatReportDate,
+  formatReportDateTime,
+  periodLabel,
+  periodRange,
+  type ReportPeriod,
+} from '../lib/reportPeriods';
+import { useNow } from '../hooks/useNow';
 import type { AppUser, Machine, MaintenanceProcedure } from '../types';
 
 /** The "Who did the maintenance?" choice for someone outside the team. Account
@@ -108,8 +120,57 @@ function IconButton({
   );
 }
 
+interface MachineDowntimeView {
+  period: ReportPeriod;
+  /** The moment the figures run to: now, for the current month. */
+  asOf: Date;
+  row: MachineDowntimeRow;
+}
+
+function MachineDowntime({ downtime }: { downtime: MachineDowntimeView }) {
+  const { period, asOf, row } = downtime;
+  const breakdowns = row.incidents.length;
+  const ongoing = row.incidents.some((incident) => incident.ongoing);
+  const { start } = periodRange(period);
+  return (
+    <section className="space-y-1.5" data-testid="machine-downtime" aria-label="Machine downtime">
+      <DimRule
+        label={
+          <h3 className="m-0 inline-flex items-center gap-1.5">
+            <IconClock className="h-3.5 w-3.5" /> Downtime
+          </h3>
+        }
+        value={<span data-testid="machine-downtime-period">{periodLabel(period)}</span>}
+      />
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+        <span
+          data-testid="machine-downtime-hours"
+          className={`readout text-base font-bold ${
+            breakdowns === 0
+              ? 'text-slate-600 dark:text-slate-300'
+              : ongoing
+                ? 'text-danger dark:text-red-300'
+                : 'text-ink dark:text-slate-50'
+          }`}
+        >
+          {breakdowns === 0 ? 'No downtime' : `${formatHours(row.hours)} down`}
+        </span>
+        <span className="readout text-xs text-slate-500 dark:text-slate-400">
+          {breakdowns} breakdown{breakdowns === 1 ? '' : 's'} · {formatPercent(row.availability)}{' '}
+          available
+        </span>
+      </p>
+      <p className="text-xs text-slate-500 dark:text-slate-400" data-testid="machine-downtime-range">
+        {formatReportDate(start)} – {formatReportDateTime(asOf)}
+        {ongoing ? ', still counting' : ''}. Same figures as the {periodLabel(period)} report.
+      </p>
+    </section>
+  );
+}
+
 function MachineCard({
   machine,
+  downtime,
   busyKey,
   isAdmin,
   viewer,
@@ -124,6 +185,7 @@ function MachineCard({
   onMarkRepaired,
 }: {
   machine: Machine;
+  downtime: MachineDowntimeView;
   busyKey: string | null;
   isAdmin: boolean;
   viewer: MachineViewer;
@@ -286,6 +348,8 @@ function MachineCard({
         </button>
       )}
 
+      <MachineDowntime downtime={downtime} />
+
       <section className="space-y-2.5">
         <DimRule
           label={<h3 className="m-0">Procedures</h3>}
@@ -439,6 +503,23 @@ export default function Maintenance() {
     [machines],
   );
   const searching = search.trim().length > 0;
+  // Ticks each minute so a machine that is down right now keeps accruing, and
+  // the cards roll over to the new month at midnight on the 1st.
+  const now = useNow(60_000);
+  // Machine cards report the current calendar month: the period the Reports
+  // page opens on, so a card and that report agree for every machine.
+  const downtimePeriod = currentMonthPeriod(now);
+  const downtimeByMachine = useMemo(() => {
+    const byId = new Map<string, MachineDowntimeView>();
+    for (const machine of machines) {
+      byId.set(machine.id, {
+        period: downtimePeriod,
+        asOf: now,
+        row: machineDowntime(machine, downtimePeriod, now),
+      });
+    }
+    return byId;
+  }, [machines, now]);
 
   if (!actor) return null;
   // `actor` is only set for an active account, so the role is always known.
@@ -701,6 +782,7 @@ export default function Maintenance() {
                 <MachineCard
                   key={machine.id}
                   machine={machine}
+                  downtime={downtimeByMachine.get(machine.id)!}
                   busyKey={busyKey}
                   isAdmin={isAdmin}
                   viewer={viewer}
