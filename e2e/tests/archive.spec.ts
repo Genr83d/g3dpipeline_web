@@ -192,6 +192,99 @@ test('falls back to All months when the last job of the month in view is restore
   await expect(jobCard(page, name)).toHaveCount(0);
 });
 
+function completedByFilter(page: Page) {
+  return page.getByLabel('Filter by who completed the job');
+}
+
+function jobTypeFilter(page: Page) {
+  return page.getByLabel('Filter by job type');
+}
+
+test('filters by who completed the job and by job type, alone and with the month', async ({
+  page,
+}) => {
+  // A finisher no other suite uses, so their option holds exactly this job.
+  const name = uniqueName('E2E Archive Finisher');
+  const finisher = `Finisher ${name.slice(-6)}`;
+  cleanup.track('jobs', name);
+  await addDocument('jobs', {
+    orderNumber: 'G3D-E2EFNSH',
+    name,
+    customer: 'E2E Customer',
+    quantity: 1,
+    completedQuantity: 1,
+    dueDate: new Date('2021-06-10T12:00:00.000Z'),
+    status: 'completed',
+    category: 'softwareDevelopment',
+    repairProcesses: [{ name: 'Build', progress: 100 }],
+    isAwf: false,
+    createdByUid: 'e2e',
+    createdByName: 'E2E',
+    createdByEmail: 'e2e@e2e.test',
+    assignedToUid: '',
+    assignedToName: '',
+    assignedToRole: '',
+    collaborators: [],
+    collaboratorUids: [],
+    createdAt: new Date('2021-06-01T12:00:00.000Z'),
+    updatedAt: new Date('2021-06-01T12:00:00.000Z'),
+    updatedByUid: 'e2e',
+    updatedByName: 'E2E',
+    startedAt: new Date('2021-06-02T12:00:00.000Z'),
+    completedAt: new Date('2021-06-14T12:00:00.000Z'),
+    completedByUid: 'e2e-finisher',
+    completedByName: finisher,
+  });
+
+  await openArchive(page);
+  await expect(completedByFilter(page)).toHaveValue('all');
+  await expect(jobTypeFilter(page)).toHaveValue('all');
+  await expect(completedByFilter(page).locator('option[value="all"]')).toHaveText('All people');
+  await expect(jobTypeFilter(page).locator('option[value="all"]')).toHaveText('All job types');
+
+  // Completed by, alone: only the finisher's job, and its card names them.
+  await completedByFilter(page).selectOption(`person:${finisher}`);
+  const card = jobCard(page, name);
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(finisher);
+  await expect(jobCard(page, SEEDED.completedJob)).toHaveCount(0);
+  await expect(jobCard(page, SEEDED.completedSeptember2023Job)).toHaveCount(0);
+
+  // Plus a job type it is not: nothing matches both.
+  await jobTypeFilter(page).selectOption('manufacturing');
+  await expect(page.getByRole('heading', { name: 'No Matching Jobs' })).toBeVisible();
+  await expect(card).toHaveCount(0);
+
+  // Plus its own type and month: all three match.
+  await jobTypeFilter(page).selectOption('softwareDevelopment');
+  await monthFilter(page).selectOption('2021-06');
+  await expect(card).toBeVisible();
+
+  // Job type, alone: seeded manufacturing completions, none of the design one.
+  await completedByFilter(page).selectOption('all');
+  await monthFilter(page).selectOption('all');
+  await jobTypeFilter(page).selectOption('manufacturing');
+  await expect(jobCard(page, SEEDED.completedJob)).toBeVisible();
+  await expect(jobCard(page, SEEDED.completedSeptember2023Job)).toBeVisible();
+  await expect(jobCard(page, SEEDED.completedSeptember2024Job)).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+
+  // Job type with the month: September 2024 holds only the seeded design job.
+  await monthFilter(page).selectOption(SEPTEMBER_2024);
+  await expect(page.getByRole('heading', { name: 'No Matching Jobs' })).toBeVisible();
+  await jobTypeFilter(page).selectOption('design');
+  await expect(jobCard(page, SEEDED.completedSeptember2024Job)).toBeVisible();
+
+  // Clear filters puts all three back to All.
+  await jobTypeFilter(page).selectOption('repair');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(monthFilter(page)).toHaveValue('all');
+  await expect(completedByFilter(page)).toHaveValue('all');
+  await expect(jobTypeFilter(page)).toHaveValue('all');
+  await expect(card).toBeVisible();
+  await expect(jobCard(page, SEEDED.completedJob)).toBeVisible();
+});
+
 test.describe('restore permissions', () => {
   test.use({ storageState: storageStatePath('staff') });
 

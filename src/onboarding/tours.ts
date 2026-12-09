@@ -132,7 +132,7 @@ function applicationSteps(role: UserRole): TutorialStep[] {
     ),
     step(
       'Find completed work',
-      'Completed jobs move to Archive. Use it when you need to confirm what was finished or when it shipped.',
+      'Completed jobs move to Archive. Filter by month, by who completed the job, or by job type to confirm what was finished and when it shipped.',
       '/archive',
       '[data-tour="archive-page"] h1',
     ),
@@ -349,7 +349,7 @@ export function tutorialsForRole(role: UserRole): Tutorial[] {
           step('Check machine readiness', 'Visit Maintenance before using equipment. Machines that are down are listed first.', '/maintenance', '[data-tour="maintenance-page"] h1'),
           step('Tick off the checks', 'Each machine card has its own checklist. Tick each procedure as it is done.', '/maintenance', '[data-tour="machine-card"]'),
           step('Log the maintenance', 'Log Checked Maintenance records the ticked procedures and asks who did the work, which need not be you. History on the card opens the full service record.', '/maintenance', '[data-tour="machine-card"]'),
-          step('Report a machine down', 'Report down when a machine stops working, saying what is wrong. A manager assigns the repair, and Mark repaired puts it back in service.', '/maintenance', '[data-tour="machine-card"]'),
+          step('Report a machine down', 'Report down when a machine stops working, saying what is wrong. A manager assigns the repair, and Mark repaired puts it back in service. History on the card also shows this month\'s downtime, the same figure as the report.', '/maintenance', '[data-tour="machine-card"]'),
           step('Add a machine', 'Add equipment that needs regular procedures or a shared service record.', '/maintenance', '[data-tour="add-machine"]'),
         ],
       },

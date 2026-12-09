@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useJobsOutlet } from '../routes/Workspace';
 import { useAuth } from '../context/AuthProvider';
@@ -12,18 +12,35 @@ import {
 } from '../components/JobConfirmDialog';
 import { JobCardSkeleton, Skeleton } from '../components/Skeleton';
 import { PageHeader } from '../components/PageHeader';
-import { IconCalendar, IconCheck, IconCloudOff } from '../components/icons';
+import {
+  IconCalendar,
+  IconCheck,
+  IconCloudOff,
+  IconFilter,
+  IconLayers,
+  IconUser,
+} from '../components/icons';
 import { errorMessage } from '../lib/format';
 import {
   ARCHIVE_ALL_MONTHS,
   ARCHIVE_ALL_MONTHS_LABEL,
-  archiveMonthLabel,
   archiveMonthOptions,
   archivedJobs,
-  filterJobsByArchiveMonth,
   isArchiveMonthAvailable,
   type ArchiveMonthFilter,
 } from '../lib/archiveMonths';
+import {
+  ARCHIVE_ALL_COMPLETERS,
+  ARCHIVE_ALL_COMPLETERS_LABEL,
+  ARCHIVE_ALL_JOB_TYPES_LABEL,
+  ARCHIVE_NO_FILTERS,
+  archiveCompletedByOptions,
+  archiveSubtitle,
+  filterArchivedJobs,
+  isArchiveCompletedByAvailable,
+  type ArchiveCompletedByFilter,
+} from '../lib/archiveFilters';
+import { JOB_CATEGORY_OPTIONS, type JobCategoryFilter } from '../lib/jobCategories';
 import { deleteJob, restoreJob } from '../services/jobService';
 import type { Job } from '../types';
 
@@ -33,19 +50,34 @@ export default function Archive() {
   const { toast } = useToast();
   const [deleting, setDeleting] = useState<Job | null>(null);
   const [month, setMonth] = useState<ArchiveMonthFilter>(ARCHIVE_ALL_MONTHS);
+  const [completedBy, setCompletedBy] =
+    useState<ArchiveCompletedByFilter>(ARCHIVE_ALL_COMPLETERS);
+  const [jobType, setJobType] = useState<JobCategoryFilter>('all');
 
   const archived = useMemo(() => archivedJobs(jobs), [jobs]);
   const monthOptions = useMemo(() => archiveMonthOptions(archived), [archived]);
+  const completedByOptions = useMemo(() => archiveCompletedByOptions(archived), [archived]);
 
-  // Restoring or deleting the last job of the month in view empties it while
-  // the user is looking at it. Falling back during this render — rather than
-  // in an effect — means the select never paints a value no option carries.
+  // Restoring or deleting the last job of the month (or person) in view
+  // empties it while the user is looking at it. Falling back during this
+  // render — rather than in an effect — means a select never paints a value
+  // no option carries. Job types are fixed, so that filter never falls back.
   if (!isArchiveMonthAvailable(month, monthOptions)) setMonth(ARCHIVE_ALL_MONTHS);
+  if (!isArchiveCompletedByAvailable(completedBy, completedByOptions)) {
+    setCompletedBy(ARCHIVE_ALL_COMPLETERS);
+  }
 
-  const visible = useMemo(
-    () => filterJobsByArchiveMonth(archived, month),
-    [archived, month],
+  const filters = useMemo(
+    () => ({ month, completedBy, jobType }),
+    [month, completedBy, jobType],
   );
+  const visible = useMemo(() => filterArchivedJobs(archived, filters), [archived, filters]);
+
+  function clearFilters() {
+    setMonth(ARCHIVE_NO_FILTERS.month);
+    setCompletedBy(ARCHIVE_NO_FILTERS.completedBy);
+    setJobType(ARCHIVE_NO_FILTERS.jobType);
+  }
 
   async function handleRestore(jobId: string, name: string) {
     try {
@@ -62,12 +94,9 @@ export default function Archive() {
     setDeleting(null);
   }
 
-  const count = month === ARCHIVE_ALL_MONTHS ? archived.length : visible.length;
   const subtitle = loading
     ? 'Connecting to shipped jobs...'
-    : `${count} completed job${count === 1 ? '' : 's'}${
-        month === ARCHIVE_ALL_MONTHS ? ', newest first' : ` in ${archiveMonthLabel(month)}`
-      }`;
+    : archiveSubtitle(visible.length, filters);
 
   return (
     <div className="space-y-6" data-tour="archive-page">
@@ -77,27 +106,15 @@ export default function Archive() {
         subtitle={subtitle}
         actions={
           !loading && !error && archived.length > 0 ? (
-            <div className="relative w-full sm:w-auto" data-tour="archive-month-filter">
-              <IconCalendar
-                className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 transition-colors ${
-                  month === ARCHIVE_ALL_MONTHS
-                    ? 'text-slate-400'
-                    : 'text-primary dark:text-indigo-300'
-                }`}
-              />
-              <label htmlFor="archive-month-filter" className="sr-only">
-                Filter by completion month
-              </label>
-              <select
+            <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end">
+              <ArchiveFilterSelect
                 id="archive-month-filter"
-                aria-label="Filter by completion month"
-                className={`field w-full py-2 pl-9 sm:w-auto ${
-                  month === ARCHIVE_ALL_MONTHS
-                    ? ''
-                    : 'border-primary/45 text-primary dark:border-indigo-400/45 dark:text-indigo-200'
-                }`}
+                tour="archive-month-filter"
+                label="Filter by completion month"
+                icon={IconCalendar}
+                active={month !== ARCHIVE_ALL_MONTHS}
                 value={month}
-                onChange={(e) => setMonth(e.target.value as ArchiveMonthFilter)}
+                onChange={(value) => setMonth(value as ArchiveMonthFilter)}
               >
                 <option value={ARCHIVE_ALL_MONTHS}>{ARCHIVE_ALL_MONTHS_LABEL}</option>
                 {monthOptions.map((option) => (
@@ -105,7 +122,39 @@ export default function Archive() {
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </ArchiveFilterSelect>
+              <ArchiveFilterSelect
+                id="archive-completed-by-filter"
+                tour="archive-completed-by-filter"
+                label="Filter by who completed the job"
+                icon={IconUser}
+                active={completedBy !== ARCHIVE_ALL_COMPLETERS}
+                value={completedBy}
+                onChange={(value) => setCompletedBy(value as ArchiveCompletedByFilter)}
+              >
+                <option value={ARCHIVE_ALL_COMPLETERS}>{ARCHIVE_ALL_COMPLETERS_LABEL}</option>
+                {completedByOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </ArchiveFilterSelect>
+              <ArchiveFilterSelect
+                id="archive-job-type-filter"
+                tour="archive-job-type-filter"
+                label="Filter by job type"
+                icon={IconLayers}
+                active={jobType !== 'all'}
+                value={jobType}
+                onChange={(value) => setJobType(value as JobCategoryFilter)}
+              >
+                <option value="all">{ARCHIVE_ALL_JOB_TYPES_LABEL}</option>
+                {JOB_CATEGORY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </ArchiveFilterSelect>
             </div>
           ) : undefined
         }
@@ -134,6 +183,17 @@ export default function Archive() {
           title="Nothing shipped yet"
           subtitle="Completed jobs land here, newest first."
         />
+      ) : visible.length === 0 ? (
+        <EmptyState
+          icon={<IconFilter className="h-7 w-7" />}
+          title="No Matching Jobs"
+          subtitle="No archived job matches every filter. Change a filter or clear them all."
+          action={
+            <button className="btn-secondary" onClick={clearFilters}>
+              Clear filters
+            </button>
+          }
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <AnimatePresence mode="popLayout">
@@ -161,6 +221,54 @@ export default function Archive() {
       >
         {deleting && <JobConfirmSummary jobName={deleting.name} jobRef={deleting.orderNumber} />}
       </JobConfirmDialog>
+    </div>
+  );
+}
+
+/** One Archive filter, styled like the original month select: a leading icon
+ *  that lights up, and a primary border, while the filter is narrowing. */
+function ArchiveFilterSelect({
+  id,
+  tour,
+  label,
+  icon: Icon,
+  active,
+  value,
+  onChange,
+  children,
+}: {
+  id: string;
+  tour: string;
+  label: string;
+  icon: (props: { className?: string }) => ReactNode;
+  active: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative w-full sm:w-auto" data-tour={tour}>
+      <Icon
+        className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 transition-colors ${
+          active ? 'text-primary dark:text-indigo-300' : 'text-slate-400'
+        }`}
+      />
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <select
+        id={id}
+        aria-label={label}
+        className={`field w-full py-2 pl-9 sm:w-auto ${
+          active
+            ? 'border-primary/45 text-primary dark:border-indigo-400/45 dark:text-indigo-200'
+            : ''
+        }`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {children}
+      </select>
     </div>
   );
 }
