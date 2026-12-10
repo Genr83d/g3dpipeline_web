@@ -2,6 +2,7 @@ import type { Hazard, HazardSeverity, Job, JobCategory, JobTag, Machine, Materia
 import { hazardSeverityLabel } from './hazards';
 import { JOB_CATEGORY_OPTIONS } from './jobCategories';
 import { materialsConsumed } from './jobTags';
+import { preferPersonName } from './userName';
 import {
   granularityFor,
   periodBuckets,
@@ -397,8 +398,9 @@ function buildTeam(done: readonly Job[]): TeamRow[] {
     if (!acc) {
       acc = { name: trimmed || UNRECORDED_PERSON_LABEL, completed: 0, contributed: [] };
       people.set(key, acc);
-    } else if (acc.name === UNRECORDED_PERSON_LABEL && trimmed) {
-      acc.name = trimmed;
+    } else if (trimmed) {
+      const current = acc.name === UNRECORDED_PERSON_LABEL ? '' : acc.name;
+      acc.name = preferPersonName(current, trimmed, { preferCandidateOnTie: true });
     }
     return acc;
   };

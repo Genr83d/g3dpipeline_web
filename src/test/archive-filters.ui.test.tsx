@@ -195,10 +195,10 @@ describe('Archive filters: defaults and options', () => {
 });
 
 describe('Archive filters individually', () => {
-  it('Completed by shows only jobs whose card names that person', async () => {
+  it('Completed by shows only jobs completed by that person', async () => {
     const user = userEvent.setup();
     render(<Archive />);
-    await user.selectOptions(completedByFilter(), 'person:Sam Lee');
+    await user.selectOptions(completedByFilter(), 'uid:sam');
     await expectCards(['A sam mfg sept', 'B sam software sept', 'E sam mfg aug']);
     // Every card left on screen says Sam Lee on its Completed by line.
     const rows = screen.getAllByText('Completed by').map((label) => label.closest('div.flex'));
@@ -214,10 +214,10 @@ describe('Archive filters individually', () => {
     await expectCards(['F unknown repair aug']);
   });
 
-  it('matches an auto-completed job by the person on its card', async () => {
+  it('matches an auto-completed job by the person who completed it', async () => {
     const user = userEvent.setup();
     render(<Archive />);
-    await user.selectOptions(completedByFilter(), 'person:Alex Worker');
+    await user.selectOptions(completedByFilter(), 'uid:current-user');
     await expectCards(['G alex misc 2025']);
   });
 
@@ -240,7 +240,7 @@ describe('Archive filters individually', () => {
     render(<Archive />);
     await user.selectOptions(jobTypeFilter(), 'design');
     await user.selectOptions(jobTypeFilter(), 'all');
-    await user.selectOptions(completedByFilter(), 'person:Priya Shah');
+    await user.selectOptions(completedByFilter(), 'uid:priya');
     await user.selectOptions(completedByFilter(), 'all');
     await expectCards(ALL);
     expect(screen.getByText('7 completed jobs, newest first')).toBeInTheDocument();
@@ -251,7 +251,7 @@ describe('Archive filters together', () => {
   it('Completed by + Job Type shows only jobs matching both', async () => {
     const user = userEvent.setup();
     render(<Archive />);
-    await user.selectOptions(completedByFilter(), 'person:Sam Lee');
+    await user.selectOptions(completedByFilter(), 'uid:sam');
     await user.selectOptions(jobTypeFilter(), 'manufacturing');
     await expectCards(['A sam mfg sept', 'E sam mfg aug']);
   });
@@ -268,7 +268,7 @@ describe('Archive filters together', () => {
     const user = userEvent.setup();
     render(<Archive />);
     await user.selectOptions(monthFilter(), '2026-08');
-    await user.selectOptions(completedByFilter(), 'person:Priya Shah');
+    await user.selectOptions(completedByFilter(), 'uid:priya');
     await expectCards(['D priya design aug']);
   });
 
@@ -276,7 +276,7 @@ describe('Archive filters together', () => {
     const user = userEvent.setup();
     render(<Archive />);
     await user.selectOptions(monthFilter(), '2026-08');
-    await user.selectOptions(completedByFilter(), 'person:Sam Lee');
+    await user.selectOptions(completedByFilter(), 'uid:sam');
     await user.selectOptions(jobTypeFilter(), 'manufacturing');
     await expectCards(['E sam mfg aug']);
     expect(
@@ -288,7 +288,7 @@ describe('Archive filters together', () => {
     const user = userEvent.setup();
     render(<Archive />);
     await user.selectOptions(jobTypeFilter(), 'manufacturing');
-    await user.selectOptions(completedByFilter(), 'person:Sam Lee');
+    await user.selectOptions(completedByFilter(), 'uid:sam');
     await user.selectOptions(monthFilter(), '2026-08');
     await expectCards(['E sam mfg aug']);
   });
@@ -296,13 +296,13 @@ describe('Archive filters together', () => {
   it('an empty combination explains itself, and Clear filters resets all three', async () => {
     const user = userEvent.setup();
     render(<Archive />);
-    await user.selectOptions(completedByFilter(), 'person:Priya Shah');
+    await user.selectOptions(completedByFilter(), 'uid:priya');
     await user.selectOptions(jobTypeFilter(), 'softwareDevelopment');
     await expectCards([]);
     expect(screen.getByText('No Matching Jobs')).toBeInTheDocument();
     expect(screen.getByText('0 completed jobs · completed by Priya Shah · Software development')).toBeInTheDocument();
     // The filters stay on screen so the user can loosen one.
-    expect(completedByFilter().value).toBe('person:Priya Shah');
+    expect(completedByFilter().value).toBe('uid:priya');
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(monthFilter().value).toBe('all');
@@ -332,9 +332,106 @@ describe('Archive filters under live data', () => {
   it('adds a person as soon as they complete a job', () => {
     const { rerender } = render(<Archive />);
     testState.jobs = jobsState({
-      jobs: [...archiveJobs, job({ id: 'z', name: 'Z', completedByName: 'Zoe Park' })],
+      jobs: [...archiveJobs, job({ id: 'z', name: 'Z', completedByUid: 'zoe', completedByName: 'Zoe Park' })],
     });
     rerender(<Archive />);
     expect(optionLabels(completedByFilter())).toContain('Zoe Park');
+  });
+});
+
+describe('Archive person deduplication by UID', () => {
+  it('merges first-name-only mobile completions with full-name web completions for the same UID', async () => {
+    const user = userEvent.setup();
+    testState.jobs = jobsState({
+      jobs: [
+        job({
+          id: 'mobile-alex',
+          name: 'Music Club Pins',
+          completedByUid: 'uid-alex',
+          completedByName: 'Alex',
+          completedAt: new Date(2026, 11, 2),
+        }),
+        job({
+          id: 'web-alex',
+          name: 'Robotics Badges',
+          completedByUid: 'uid-alex',
+          completedByName: 'Alex Griffiths',
+          completedAt: new Date(2026, 10, 20),
+        }),
+        job({
+          id: 'mobile-lavaughn',
+          name: 'Laser Plaque',
+          completedByUid: 'uid-lavaughn',
+          completedByName: 'Lavaughn',
+          collaborators: [{ uid: 'uid-lavaughn', name: 'Lavaughn Stephenson', role: 'staff' }],
+          collaboratorUids: ['uid-lavaughn'],
+          completedAt: new Date(2026, 11, 1),
+        }),
+        job({
+          id: 'legacy-no-uid-1',
+          name: 'Legacy Order 1',
+          completedByUid: '',
+          completedByName: 'Sam Lee',
+          completedAt: new Date(2026, 9, 10),
+        }),
+        job({
+          id: 'legacy-no-uid-2',
+          name: 'Legacy Order 2',
+          completedByUid: '',
+          completedByName: 'sam lee',
+          completedAt: new Date(2026, 9, 5),
+        }),
+      ],
+    });
+
+    render(<Archive />);
+
+    // Only one Alex Griffiths, one Lavaughn Stephenson (upgraded from collaborator
+    // full name), and one case-folded legacy Sam Lee.
+    expect(optionLabels(completedByFilter())).toEqual([
+      'All people',
+      'Alex Griffiths',
+      'Lavaughn Stephenson',
+      'Sam Lee',
+    ]);
+
+    await user.selectOptions(completedByFilter(), 'uid:uid-alex');
+    await expectCards(['Music Club Pins', 'Robotics Badges']);
+    expect(screen.getByText('2 completed jobs · completed by Alex Griffiths')).toBeInTheDocument();
+    // Both cards display the resolved full name, even the mobile job that stored "Alex".
+    const rows = screen.getAllByText('Completed by').map((label) => label.closest('div.flex'));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row?.textContent).toBe('Completed byAlex Griffiths');
+
+    await user.selectOptions(completedByFilter(), 'uid:uid-lavaughn');
+    await expectCards(['Laser Plaque']);
+    expect(screen.getByText('1 completed job · completed by Lavaughn Stephenson')).toBeInTheDocument();
+
+    await user.selectOptions(completedByFilter(), 'person:sam lee');
+    await expectCards(['Legacy Order 1', 'Legacy Order 2']);
+  });
+
+  it('picks the newer full name when a user renames their profile between jobs', () => {
+    testState.jobs = jobsState({
+      jobs: [
+        job({
+          id: 'old-name',
+          name: 'Earlier Job',
+          completedByUid: 'uid-rename',
+          completedByName: 'Alex Oldname',
+          completedAt: new Date(2026, 7, 1),
+        }),
+        job({
+          id: 'new-name',
+          name: 'Later Job',
+          completedByUid: 'uid-rename',
+          completedByName: 'Alex Newname',
+          completedAt: new Date(2026, 9, 1),
+        }),
+      ],
+    });
+
+    render(<Archive />);
+    expect(optionLabels(completedByFilter())).toEqual(['All people', 'Alex Newname']);
   });
 });

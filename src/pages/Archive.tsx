@@ -34,7 +34,10 @@ import {
   ARCHIVE_ALL_COMPLETERS_LABEL,
   ARCHIVE_ALL_JOB_TYPES_LABEL,
   ARCHIVE_NO_FILTERS,
+  ARCHIVE_UNKNOWN_COMPLETER,
+  ARCHIVE_UNKNOWN_COMPLETER_LABEL,
   archiveCompletedByOptions,
+  archiveCompletedByValue,
   archiveSubtitle,
   filterArchivedJobs,
   isArchiveCompletedByAvailable,
@@ -58,6 +61,10 @@ export default function Archive() {
   const archived = useMemo(() => archivedJobs(jobs), [jobs]);
   const monthOptions = useMemo(() => archiveMonthOptions(archived), [archived]);
   const completedByOptions = useMemo(() => archiveCompletedByOptions(archived), [archived]);
+  const completedByLabels = useMemo(
+    () => new Map(completedByOptions.map((option) => [option.value, option.label])),
+    [completedByOptions],
+  );
 
   // Restoring or deleting the last job of the month (or person) in view
   // empties it while the user is looking at it. Derive the effective filter
@@ -106,7 +113,7 @@ export default function Archive() {
 
   const subtitle = loading
     ? 'Connecting to shipped jobs...'
-    : archiveSubtitle(visible.length, filters);
+    : archiveSubtitle(visible.length, filters, completedByOptions);
 
   return (
     <div className="space-y-6" data-tour="archive-page">
@@ -207,18 +214,30 @@ export default function Archive() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <AnimatePresence mode="popLayout">
-            {visible.map((job) => (
-              <JobCard
-                key={job.id}
-                job={job}
-                onRestore={
-                  isManagerOrAdmin && !restoringIds.has(job.id)
-                    ? (j) => void handleRestore(j.id, j.name)
-                    : undefined
-                }
-                onDelete={isAdmin ? setDeleting : undefined}
-              />
-            ))}
+            {visible.map((job) => {
+              const completerKey = archiveCompletedByValue(job);
+              const resolvedCompleter =
+                completerKey === ARCHIVE_UNKNOWN_COMPLETER
+                  ? undefined
+                  : completedByLabels.get(completerKey);
+              return (
+                <JobCard
+                  key={job.id}
+                  job={job}
+                  completedByLabel={
+                    resolvedCompleter && resolvedCompleter !== ARCHIVE_UNKNOWN_COMPLETER_LABEL
+                      ? resolvedCompleter
+                      : undefined
+                  }
+                  onRestore={
+                    isManagerOrAdmin && !restoringIds.has(job.id)
+                      ? (j) => void handleRestore(j.id, j.name)
+                      : undefined
+                  }
+                  onDelete={isAdmin ? setDeleting : undefined}
+                />
+              );
+            })}
           </AnimatePresence>
         </div>
       )}
