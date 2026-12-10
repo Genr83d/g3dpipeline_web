@@ -134,11 +134,21 @@ export async function setUserStatus(uid: string, status: UserStatus): Promise<vo
   await updateDoc(doc(db, 'users', uid), { status, updatedAt: serverTimestamp() });
 }
 
+const ALLOWED_PROFILE_KEYS: readonly (keyof ProfileFields)[] = [
+  'firstName',
+  'lastName',
+  'fullName',
+  'phoneNumber',
+  'jobTitle',
+  'department',
+];
+
 /** Self-update of the allowed profile fields. */
 export async function updateProfile(uid: string, fields: ProfileFields): Promise<void> {
   const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
-  for (const [k, v] of Object.entries(fields)) {
-    if (v !== undefined) patch[k] = v;
+  for (const key of ALLOWED_PROFILE_KEYS) {
+    const value = fields[key];
+    if (value !== undefined) patch[key] = value;
   }
   await updateDoc(doc(db, 'users', uid), patch);
 }

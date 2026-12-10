@@ -539,19 +539,21 @@ export default function Maintenance() {
   }
   const doneBy = chosenWorker();
 
-  async function handleConfirmLog() {
-    if (!confirming || !doneBy) return;
-    const saved = await runAction(
-      `maintenance-log:${confirming.id}`,
-      () => logCheckedMaintenance(actor!, confirming.id, doneBy, maintenanceNotes.trim()),
-      `Maintenance logged for ${confirming.name}.`,
-    );
-    if (saved) closeConfirmLog();
-  }
-
   // Live record, so the dialogs follow a status change made elsewhere.
   const live = (machine: Machine | null) =>
     machine ? (machines.find((m) => m.id === machine.id) ?? null) : null;
+  const liveConfirming = live(confirming);
+  const liveDeleting = live(deleting);
+
+  async function handleConfirmLog() {
+    if (!liveConfirming || !doneBy) return;
+    const saved = await runAction(
+      `maintenance-log:${liveConfirming.id}`,
+      () => logCheckedMaintenance(actor!, liveConfirming.id, doneBy, maintenanceNotes.trim()),
+      `Maintenance logged for ${liveConfirming.name}.`,
+    );
+    if (saved) closeConfirmLog();
+  }
 
   async function handleReportDown(machine: Machine, reason: string) {
     const saved = await runAction(
@@ -615,6 +617,7 @@ export default function Maintenance() {
         </>
       ) : error ? (
         <EmptyState
+          tone="danger"
           icon={<IconCloudOff className="h-7 w-7" />}
           title="Unable to Load Machines"
           subtitle="Check your internet connection and Firestore permissions."
@@ -752,6 +755,7 @@ export default function Maintenance() {
         assignedToUid={live(assigning)?.repairAssignedToUid ?? ''}
         assignedToName={live(assigning)?.repairAssignedToName ?? ''}
         busy={assigning !== null && busyKey === `machine-status:${assigning.id}`}
+        filter={(user) => user.role !== 'awf'}
         onAssign={(assignee) => {
           const machine = live(assigning);
           if (machine) void handleAssignRepair(machine, assignee);
@@ -773,6 +777,7 @@ export default function Maintenance() {
       <Modal open={editing !== null} title="Edit machine" onClose={() => setEditing(null)}>
         {editing && (
           <MachineForm
+            key={editing.id}
             initial={editing}
             onSubmit={handleEditMachine}
             onCancel={() => setEditing(null)}
@@ -780,29 +785,42 @@ export default function Maintenance() {
         )}
       </Modal>
 
-      <Modal open={deleting !== null} title="Delete machine?" onClose={() => setDeleting(null)}>
-        {deleting && (
+      <Modal
+        open={liveDeleting !== null}
+        title="Delete machine?"
+        onClose={() => {
+          if (liveDeleting && busyKey === `machine-delete:${liveDeleting.id}`) return;
+          setDeleting(null);
+        }}
+      >
+        {liveDeleting && (
           <div className="space-y-4">
             <p className="text-sm">
-              Permanently delete <strong>{deleting.name}</strong>? This can't be undone.
+              Permanently delete <strong>{liveDeleting.name}</strong>? This can't be undone.
             </p>
             <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setDeleting(null)}>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busyKey === `machine-delete:${liveDeleting.id}`}
+                onClick={() => setDeleting(null)}
+              >
                 Cancel
               </button>
               <button
+                type="button"
                 className="btn-danger"
-                disabled={busyKey === `machine-delete:${deleting.id}`}
+                disabled={busyKey === `machine-delete:${liveDeleting.id}`}
                 onClick={async () => {
                   const deleted = await runAction(
-                    `machine-delete:${deleting.id}`,
-                    () => deleteMachine(deleting.id),
+                    `machine-delete:${liveDeleting.id}`,
+                    () => deleteMachine(liveDeleting.id),
                     'Machine deleted.',
                   );
                   if (deleted) setDeleting(null);
                 }}
               >
-                {busyKey === `machine-delete:${deleting.id}` && <InlineSpinner />}
+                {busyKey === `machine-delete:${liveDeleting.id}` && <InlineSpinner />}
                 Delete
               </button>
             </div>
@@ -810,24 +828,31 @@ export default function Maintenance() {
         )}
       </Modal>
 
-      <Modal open={confirming !== null} title="Confirm Maintenance" onClose={closeConfirmLog}>
-        {confirming && (
+      <Modal
+        open={liveConfirming !== null}
+        title="Confirm Maintenance"
+        onClose={() => {
+          if (liveConfirming && busyKey === `maintenance-log:${liveConfirming.id}`) return;
+          closeConfirmLog();
+        }}
+      >
+        {liveConfirming && (
           <div className="space-y-4">
             <p className="text-sm">
-              Log the checked maintenance for <strong>{confirming.name}</strong>?
+              Log the checked maintenance for <strong>{liveConfirming.name}</strong>?
             </p>
             <div className="rounded border border-slate-200/70 bg-white/45 px-3 py-2 text-sm dark:border-slate-800/80 dark:bg-slate-950/25">
-              {checkedProcedures(confirming).map((procedure) => procedure.title).join(', ')}
+              {checkedProcedures(liveConfirming).map((procedure) => procedure.title).join(', ')}
             </div>
             <div className="space-y-1.5">
               <label
-                htmlFor={`maintenance-done-by-${confirming.id}`}
+                htmlFor={`maintenance-done-by-${liveConfirming.id}`}
                 className="text-sm font-semibold text-slate-700 dark:text-slate-200"
               >
                 Who did the maintenance?
               </label>
               <select
-                id={`maintenance-done-by-${confirming.id}`}
+                id={`maintenance-done-by-${liveConfirming.id}`}
                 className="field"
                 value={doneByChoice}
                 onChange={(e) => setDoneByChoice(e.target.value)}
@@ -852,13 +877,13 @@ export default function Maintenance() {
             {doneByChoice === SOMEONE_ELSE && (
               <div className="space-y-1.5">
                 <label
-                  htmlFor={`maintenance-done-by-name-${confirming.id}`}
+                  htmlFor={`maintenance-done-by-name-${liveConfirming.id}`}
                   className="text-sm font-semibold text-slate-700 dark:text-slate-200"
                 >
                   Their name
                 </label>
                 <input
-                  id={`maintenance-done-by-name-${confirming.id}`}
+                  id={`maintenance-done-by-name-${liveConfirming.id}`}
                   className="field"
                   autoFocus
                   autoCapitalize="words"
@@ -870,13 +895,13 @@ export default function Maintenance() {
             )}
             <div className="space-y-1.5">
               <label
-                htmlFor={`maintenance-notes-${confirming.id}`}
+                htmlFor={`maintenance-notes-${liveConfirming.id}`}
                 className="text-sm font-semibold text-slate-700 dark:text-slate-200"
               >
                 Maintenance notes
               </label>
               <textarea
-                id={`maintenance-notes-${confirming.id}`}
+                id={`maintenance-notes-${liveConfirming.id}`}
                 className="field min-h-20 resize-y"
                 rows={3}
                 autoCapitalize="sentences"
@@ -886,15 +911,21 @@ export default function Maintenance() {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={closeConfirmLog}>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busyKey === `maintenance-log:${liveConfirming.id}`}
+                onClick={closeConfirmLog}
+              >
                 Cancel
               </button>
               <button
+                type="button"
                 className="btn-primary"
-                disabled={!doneBy || busyKey === `maintenance-log:${confirming.id}`}
+                disabled={!doneBy || busyKey === `maintenance-log:${liveConfirming.id}`}
                 onClick={() => void handleConfirmLog()}
               >
-                {busyKey === `maintenance-log:${confirming.id}` && <InlineSpinner />}
+                {busyKey === `maintenance-log:${liveConfirming.id}` && <InlineSpinner />}
                 Confirm
               </button>
             </div>

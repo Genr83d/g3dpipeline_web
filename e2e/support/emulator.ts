@@ -5,7 +5,7 @@
  *  without also corrupting the fixture that was supposed to expose it.
  *
  *  Every call here is emulator-only. `assertEmulatorsReachable` is the guard
- *  that keeps it that way — see e2e/global-setup.ts. */
+ *  that keeps it that way — see e2e/setup/auth.setup.ts. */
 
 export const E2E_PROJECT_ID = process.env.E2E_FIREBASE_PROJECT ?? 'g3d-pipeline-e2e';
 export const AUTH_EMULATOR = `http://127.0.0.1:${process.env.E2E_AUTH_PORT ?? 9099}`;

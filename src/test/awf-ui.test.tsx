@@ -6,7 +6,7 @@ import type { AuthState } from '../context/AuthProvider';
 import type { JobsState } from '../hooks/useJobs';
 import type { AppUser, Job, UserRole } from '../types';
 import { AccountMenu } from '../components/AccountMenu';
-import { AssignJobModal } from '../components/AssignJobModal';
+import { JobTeamForm } from '../components/AssignJobModal';
 import { JobCard } from '../components/JobCard';
 import { JobForm } from '../components/JobForm';
 import { JOB_CATEGORY_OPTIONS } from '../lib/jobCategories';
@@ -592,7 +592,7 @@ describe('collaborator role options', () => {
 
   it('lets managers choose active Staff and AWF Staff', () => {
     setRole('manager');
-    render(<AssignJobModal {...props} />);
+    render(<JobTeamForm {...props} />);
 
     const options = within(screen.getByLabelText('Role'))
       .getAllByRole('option')
@@ -602,7 +602,7 @@ describe('collaborator role options', () => {
 
   it('lets admins choose every active role', () => {
     setRole('admin');
-    render(<AssignJobModal {...props} />);
+    render(<JobTeamForm {...props} />);
 
     const options = within(screen.getByLabelText('Role'))
       .getAllByRole('option')

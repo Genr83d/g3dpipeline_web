@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Job, UserRole } from '../types';
 import { JobCard } from '../components/JobCard';
-import { JobProgressModal } from '../components/JobProgressModal';
+import { JobProgressForm } from '../components/JobProgressModal';
 import { jobCompletionRatio, resolvedCompletedQuantity, validateCompletedQuantity } from '../lib/jobProgress';
 import { canUpdateJobProgress } from '../lib/jobPermissions';
 
@@ -103,10 +103,18 @@ describe('job progress UI', () => {
   });
 
   it('keeps the editor open and reports a failed write', async () => {
-    render(<JobProgressModal job={job()} onSave={vi.fn().mockRejectedValue(new Error('denied'))} onClose={vi.fn()} />);
+    const onCancel = vi.fn();
+    render(
+      <JobProgressForm
+        job={job()}
+        onSave={vi.fn().mockRejectedValue(new Error('denied'))}
+        onCancel={onCancel}
+      />,
+    );
     expect(screen.getByLabelText('Units completed')).toHaveValue(12);
     await userEvent.click(screen.getByRole('button', { name: 'Save Progress' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to update progress. Try again.');
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('denied');
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Units completed')).toBeInTheDocument();
   });
 });

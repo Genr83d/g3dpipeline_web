@@ -282,8 +282,22 @@ function ratio(part: number, whole: number): number | null {
   return whole === 0 ? null : part / whole;
 }
 
+/** Deadlines are inclusive of the entire local calendar day (23:59:59.999),
+ *  whether the stored timestamp is midnight (legacy mobile) or 23:59:59 (web). */
+function deadlineEnd(dueDate: Date): Date {
+  return new Date(
+    dueDate.getFullYear(),
+    dueDate.getMonth(),
+    dueDate.getDate(),
+    23,
+    59,
+    59,
+    999,
+  );
+}
+
 function isOnTime(job: Job): boolean {
-  return job.completedAt !== null && job.completedAt.getTime() <= job.dueDate.getTime();
+  return job.completedAt !== null && job.completedAt.getTime() <= deadlineEnd(job.dueDate).getTime();
 }
 
 function turnaroundDays(job: Job): number | null {
@@ -307,7 +321,7 @@ function overdueAt(jobs: readonly Job[], asOf: Date): Job[] {
   return jobs.filter((j) => {
     if (j.createdAt && j.createdAt >= asOf) return false;
     const closed = j.status === 'completed' && (j.completedAt === null || j.completedAt < asOf);
-    return !closed && j.dueDate < asOf;
+    return !closed && deadlineEnd(j.dueDate) < asOf;
   });
 }
 
@@ -377,11 +391,14 @@ function buildTeam(done: readonly Job[]): TeamRow[] {
   }
   const people = new Map<string, Acc>();
   const person = (uid: string, name: string): Acc => {
-    const key = uid || `name:${name.trim().toLowerCase()}`;
+    const trimmed = name.trim();
+    const key = uid || `name:${trimmed.toLowerCase()}`;
     let acc = people.get(key);
     if (!acc) {
-      acc = { name: name.trim() || UNRECORDED_PERSON_LABEL, completed: 0, contributed: [] };
+      acc = { name: trimmed || UNRECORDED_PERSON_LABEL, completed: 0, contributed: [] };
       people.set(key, acc);
+    } else if (acc.name === UNRECORDED_PERSON_LABEL && trimmed) {
+      acc.name = trimmed;
     }
     return acc;
   };
@@ -432,6 +449,7 @@ function buildMaterialUse(
   const running = new Map<JobTag, number>();
   const used = new Map<string, number>();
   for (const job of [...undated, ...dated]) {
+    if (job.quantity <= 0) continue;
     const demand = materialsConsumed(job.tags, job.quantity, (tag) => running.get(tag) ?? 0);
     if (inRange(job.completedAt, range)) {
       for (const d of demand) used.set(d.material, (used.get(d.material) ?? 0) + d.units);
@@ -439,9 +457,9 @@ function buildMaterialUse(
     for (const tag of job.tags) running.set(tag, (running.get(tag) ?? 0) + job.quantity);
   }
 
+  const normName = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
   const unitFor = (material: string) =>
-    materials.find((m) => m.name.trim().toLowerCase() === material.trim().toLowerCase())?.unit ??
-    '';
+    materials.find((m) => normName(m.name) === normName(material))?.unit ?? '';
   return [...used]
     .map(([material, units]) => ({ material, unit: unitFor(material), units }))
     .sort((a, b) => b.units - a.units || compareText(a.material, b.material));
@@ -631,7 +649,7 @@ function downtimeRowFor(
       const from = Math.max(i.start.getTime(), range.start.getTime());
       const to = Math.min((i.end ?? asOf).getTime(), asOf.getTime());
       if (i.end !== null && inRange(i.end, range)) {
-        repairHours.push((i.end.getTime() - i.start.getTime()) / HOUR_MS);
+        repairHours.push(Math.max(0, (i.end.getTime() - i.start.getTime()) / HOUR_MS));
       }
       return {
         ms: Math.max(0, to - from),

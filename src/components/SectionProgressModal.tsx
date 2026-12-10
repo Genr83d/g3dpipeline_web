@@ -10,8 +10,8 @@ import {
   SECTION_PROGRESS_STEP,
 } from '../lib/jobSections';
 import { canEditSectionProgress } from '../lib/jobPermissions';
+import { errorMessage } from '../lib/format';
 import { useAuth } from '../context/AuthProvider';
-import { Modal } from './Modal';
 import { FormError } from './FormError';
 import type { FormActivity } from './JobProgressModal';
 
@@ -27,13 +27,11 @@ export function SectionProgressForm({
   onSave,
   onCancel,
   onActivity,
-  showJobName = true,
 }: {
   job: Job;
   onSave: (sections: JobSection[]) => Promise<void>;
   onCancel: () => void;
   onActivity?: (activity: FormActivity) => void;
-  showJobName?: boolean;
 }) {
   const { profile } = useAuth();
   const [sections, setSections] = useState<JobSection[]>(() =>
@@ -46,7 +44,9 @@ export function SectionProgressForm({
     setSections(job.repairProcesses.map((section) => ({ ...section })));
     setError('');
     setBusy(false);
-  }, [job]);
+    // Reset only when switching jobs so live snapshots don't erase unsaved drags.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id]);
 
   const dirty = sections.some(
     (section, index) => section.progress !== job.repairProcesses[index]?.progress,
@@ -72,8 +72,9 @@ export function SectionProgressForm({
     setBusy(true);
     try {
       await onSave(sections);
-    } catch {
-      setError('Unable to update section progress. Try again.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
       setBusy(false);
     }
   }
@@ -82,7 +83,7 @@ export function SectionProgressForm({
     <form className="space-y-5" noValidate onSubmit={handleSubmit}>
       <div className="flex items-baseline justify-between gap-3">
         <p className="min-w-0 truncate text-sm font-semibold text-slate-700 dark:text-slate-200">
-          {showJobName ? job.name : sectionsHeading(job.category)}
+          {sectionsHeading(job.category)}
         </p>
         <p className="readout shrink-0 text-sm font-bold text-primary dark:text-indigo-300">
           {overallSectionProgress(sections)}% overall
@@ -136,33 +137,5 @@ export function SectionProgressForm({
         </button>
       </div>
     </form>
-  );
-}
-
-export function SectionProgressModal({
-  job,
-  onSave,
-  onClose,
-}: {
-  job: Job | null;
-  onSave: (sections: JobSection[]) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal
-      open={job !== null}
-      title={job ? `Update ${sectionsHeading(job.category)}` : 'Update Job Sections'}
-      onClose={() => !busy && onClose()}
-    >
-      {job && (
-        <SectionProgressForm
-          job={job}
-          onSave={onSave}
-          onCancel={onClose}
-          onActivity={(activity) => setBusy(activity.busy)}
-        />
-      )}
-    </Modal>
   );
 }

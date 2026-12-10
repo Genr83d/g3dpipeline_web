@@ -74,7 +74,7 @@ function applicationSteps(role: UserRole): TutorialStep[] {
       'Every job has an order number',
       'Each card starts with its job order number, such as G3D-ABC123XY. Quote it when you discuss a job with the team: it never changes and reads the same on every device.',
       '/',
-      '[data-tour="job-board"] > *:first-child',
+      '[data-tour="job-cards"] > *:first-child',
     ),
     step(
       'Find the right work',
@@ -118,7 +118,7 @@ function applicationSteps(role: UserRole): TutorialStep[] {
   steps.push(
     step(
       'Report hazards',
-      'Spotted something unsafe on the floor? Report it on Hazards so the right person can sort it out. Urgent ones show a count on the tab.',
+      'Spotted something unsafe on the floor? Report it on Hazards so the right person can sort it out. Urgent ones light an alert dot on the tab.',
       '/hazards',
       '[data-tour="hazards-page"] h1',
     ),
@@ -249,7 +249,7 @@ export function tutorialsForRole(role: UserRole): Tutorial[] {
       title: 'Start and complete work',
       description: 'Follow a job from waiting to finished.',
       steps: [
-        step('Choose a job', 'Check the order number, due date, and team before starting. This helps avoid taking the wrong work.', '/', '[data-tour="job-board"] > *:first-child'),
+        step('Choose a job', 'Check the order number, due date, and team before starting. This helps avoid taking the wrong work.', '/', '[data-tour="job-cards"] > *:first-child'),
         step('Start the work', 'Choose Start when production actually begins. The job moves to in progress. If the job has a team, only its collaborators can start it.', '/', '[data-tour="job-card"]'),
         step('Record progress', 'Use Update job progress to record finished units, and Update section progress to move each section’s percentage. The overall figure is their average.', '/', '[data-tour="job-card"]'),
         step('Complete the job', 'Complete unlocks once every unit and section is finished, and the job moves to Archive. Finished work left open is completed automatically once the day ends.', '/', '[data-tour="job-card"]'),
@@ -302,7 +302,7 @@ export function tutorialsForRole(role: UserRole): Tutorial[] {
         title: 'Edit job information',
         description: 'Correct details while keeping the team informed.',
         steps: [
-          step('Find the job', 'Open the job that needs a correction or updated deadline.', '/', '[data-tour="job-board"] > *:first-child'),
+          step('Find the job', 'Open the job that needs a correction or updated deadline.', '/', '[data-tour="job-cards"] > *:first-child'),
           step('Open the job panel', 'Edit opens one panel for the whole job: Details, Units, Sections and Team, each in its own tab. Add a reason when changing a deadline; the job order number stays the same.', '/', '[data-tour="job-card"]'),
           step('Keep sections current', 'Add or remove sections on the Details tab. Every section you keep holds the percentage it already had, and the panel warns before a change would clear one.', '/', '[data-tour="job-card"]'),
         ],
@@ -312,7 +312,7 @@ export function tutorialsForRole(role: UserRole): Tutorial[] {
         title: 'Assign a team',
         description: 'Put the right people on a job.',
         steps: [
-          step('Choose the work', 'Check the job type and deadline before choosing collaborators.', '/', '[data-tour="job-board"] > *:first-child'),
+          step('Choose the work', 'Check the job type and deadline before choosing collaborators.', '/', '[data-tour="job-cards"] > *:first-child'),
           step('Open Team', 'Team opens the job panel on its Team tab, where you add collaborators and give each section an owner. Assign people before work begins when possible.', '/', '[data-tour="job-card"]'),
         ],
       },

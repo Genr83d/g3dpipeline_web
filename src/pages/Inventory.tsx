@@ -141,6 +141,7 @@ export default function Inventory() {
         </>
       ) : error ? (
         <EmptyState
+          tone="danger"
           icon={<IconCloudOff className="h-7 w-7" />}
           title="Unable to Load Inventory"
           subtitle="Check your internet connection and Firestore permissions."
@@ -247,6 +248,7 @@ export default function Inventory() {
       <Modal open={editing !== null} title="Edit material" onClose={() => setEditing(null)}>
         {editing && (
           <MaterialForm
+            key={editing.id}
             initial={editing}
             onSubmit={(values) => save((v) => editMaterial(actor!, editing.id, v), values)}
             onCancel={() => setEditing(null)}

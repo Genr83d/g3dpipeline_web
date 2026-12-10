@@ -45,7 +45,15 @@ export function jobPanelTabs(
   }
   if (
     job.repairProcesses.length > 0 &&
-    canUpdateSectionProgress({ status: job.status, sections: job.repairProcesses }, viewer)
+    canUpdateSectionProgress(
+      {
+        status: job.status,
+        sections: job.repairProcesses,
+        collaboratorUids: job.collaboratorUids,
+        assignedToUid: job.assignedToUid,
+      },
+      viewer,
+    )
   ) {
     tabs.push({
       id: 'sections',
@@ -210,7 +218,6 @@ export function JobPanel({
           {active === 'units' && (
             <JobProgressForm
               job={job}
-              showJobName={false}
               onSave={(value) => onSaveUnits(job, value)}
               onCancel={requestClose}
               onActivity={reportActivity}
@@ -219,7 +226,6 @@ export function JobPanel({
           {active === 'sections' && (
             <SectionProgressForm
               job={job}
-              showJobName={false}
               onSave={(sections) => onSaveSections(job, sections)}
               onCancel={requestClose}
               onActivity={reportActivity}
@@ -228,7 +234,6 @@ export function JobPanel({
           {active === 'team' && (
             <JobTeamForm
               job={job}
-              showHeading
               onSave={onSaveTeam}
               onClear={onClearTeam}
               onClose={requestClose}

@@ -12,7 +12,7 @@
  * exit signal, and sweep up an orphan from a previous run before starting.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createConnection } from 'node:net';
 
@@ -178,6 +178,8 @@ async function main() {
     ],
     { stdio: ['ignore', logFd, logFd], detached: true },
   );
+  // The child has inherited the file descriptor; close our handle.
+  closeSync(logFd);
 
   let stopping = false;
   const stop = (signal) => {

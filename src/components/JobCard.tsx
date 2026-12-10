@@ -283,7 +283,12 @@ export function JobCard({
     showsSections &&
     onUpdateSectionProgress &&
     canUpdateSectionProgress(
-      { status: job.status, sections: job.repairProcesses },
+      {
+        status: job.status,
+        sections: job.repairProcesses,
+        collaboratorUids: job.collaboratorUids,
+        assignedToUid: job.assignedToUid,
+      },
       viewer,
     ),
   );

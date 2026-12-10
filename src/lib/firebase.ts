@@ -51,4 +51,4 @@ if (useEmulators) {
   connectFirestoreEmulator(db, emulatorHost, firestoreEmulatorPort);
 }
 
-void setPersistence(auth, browserLocalPersistence);
+void setPersistence(auth, browserLocalPersistence).catch(() => {});

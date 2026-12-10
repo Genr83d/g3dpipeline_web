@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Modal } from './Modal';
 import { FormError } from './FormError';
 import type { FormActivity } from './JobProgressModal';
 import { useAuth } from '../context/AuthProvider';
@@ -41,23 +40,20 @@ type SaveTeam = (
   sections: JobSection[],
 ) => Promise<void>;
 
-/** Who is on the job and who owns which section. Hosted by the Team dialog
- *  and by the job panel's Team tab; `showHeading` draws the ADD / EDIT
- *  COLLABORATORS heading when the host's own title is something else. */
+/** Who is on the job and who owns which section. Hosted by the job panel's
+ *  Team tab. */
 export function JobTeamForm({
   job,
   onSave,
   onClear,
   onClose,
   onActivity,
-  showHeading = false,
 }: {
   job: Job | null;
   onSave: SaveTeam;
   onClear: (job: Job) => Promise<void>;
   onClose: () => void;
   onActivity?: (activity: FormActivity) => void;
-  showHeading?: boolean;
 }) {
   const { profile } = useAuth();
   const [role, setRole] = useState<UserRole>('staff');
@@ -71,17 +67,19 @@ export function JobTeamForm({
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
 
+  const profileRole = profile?.role;
   const allowedRoles = useMemo(
-    () => (profile ? assignableRolesFor(profile.role) : []),
-    [profile],
+    () => (profileRole ? assignableRolesFor(profileRole) : []),
+    [profileRole],
   );
-  const canManage = profile ? isManagerOrAdminRole(profile.role) : false;
+  const canManage = profileRole ? isManagerOrAdminRole(profileRole) : false;
   const hasExistingCollaborators =
     job !== null && (job.collaborators.length > 0 || job.assignedToUid.trim().length > 0);
   const canClear =
-    job && profile
-      ? canClearCollaborators(job.status, profile.role, hasExistingCollaborators)
+    job && profileRole
+      ? canClearCollaborators(job.status, profileRole, hasExistingCollaborators)
       : false;
+  const jobId = job?.id ?? null;
 
   useEffect(() => {
     if (!job) return;
@@ -93,18 +91,21 @@ export function JobTeamForm({
     setSaveError(null);
     setSaving(false);
     setClearing(false);
-  }, [job]);
+    // Reset only when switching to a different job so live Firestore snapshots
+    // for the same job never wipe edits in progress.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId]);
 
   useEffect(() => {
-    if (job && !canManage) onClose();
-  }, [canManage, job, onClose]);
+    if (jobId && !canManage) onClose();
+  }, [canManage, jobId, onClose]);
 
   useEffect(() => {
     if (!allowedRoles.includes(role) && allowedRoles[0]) setRole(allowedRoles[0]);
   }, [allowedRoles, role]);
 
   useEffect(() => {
-    if (!job || !canManage || !allowedRoles.includes(role)) return;
+    if (!jobId || !canManage || !allowedRoles.includes(role)) return;
     let active = true;
     setUsers([]);
     setSelectedUid('');
@@ -127,7 +128,7 @@ export function JobTeamForm({
       active = false;
       unsubscribe();
     };
-  }, [allowedRoles, canManage, job, role]);
+  }, [allowedRoles, canManage, jobId, role]);
 
   const availableUsers = users.filter((user) => !selected.some((c) => c.uid === user.uid));
 
@@ -222,18 +223,9 @@ export function JobTeamForm({
   if (!job) return null;
   return (
     <div className="space-y-4">
-      {showHeading && (
-        <h3 className="technical-label">
-          {hasExistingCollaborators ? 'EDIT COLLABORATORS' : 'ADD COLLABORATORS'}
-        </h3>
-      )}
-      {/* The panel already names the job in its header. */}
-      {!showHeading && (
-        <p className="rounded border border-slate-200/70 bg-white/45 px-3 py-2 text-sm text-slate-600 dark:border-slate-800/80 dark:bg-slate-950/25 dark:text-slate-300">
-          <strong className="text-slate-700 dark:text-slate-200">{job.name}</strong> for{' '}
-          {job.customer}
-        </p>
-      )}
+      <h3 className="technical-label">
+        {hasExistingCollaborators ? 'EDIT COLLABORATORS' : 'ADD COLLABORATORS'}
+      </h3>
 
       <div>
         <label htmlFor="assign-role" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
@@ -339,8 +331,8 @@ export function JobTeamForm({
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Every section needs an owner. One collaborator can hold several.
           </p>
-          {sections.map((section) => {
-            const fieldId = `section-owner-${section.name.toLowerCase().replace(/\s+/g, '-')}`;
+          {sections.map((section, index) => {
+            const fieldId = `section-owner-${index}`;
             return (
               <div key={section.name}>
                 <label
@@ -401,29 +393,5 @@ export function JobTeamForm({
         </button>
       </div>
     </div>
-  );
-}
-
-export function AssignJobModal({
-  job,
-  onSave,
-  onClear,
-  onClose,
-}: {
-  job: Job | null;
-  onSave: SaveTeam;
-  onClear: (job: Job) => Promise<void>;
-  onClose: () => void;
-}) {
-  const hasExistingCollaborators =
-    job !== null && (job.collaborators.length > 0 || job.assignedToUid.trim().length > 0);
-  return (
-    <Modal
-      open={job !== null}
-      title={hasExistingCollaborators ? 'EDIT COLLABORATORS' : 'ADD COLLABORATORS'}
-      onClose={onClose}
-    >
-      <JobTeamForm job={job} onSave={onSave} onClear={onClear} onClose={onClose} />
-    </Modal>
   );
 }

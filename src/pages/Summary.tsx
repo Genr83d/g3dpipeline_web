@@ -26,7 +26,12 @@ const URGENT_JOB_LIMIT = 5;
 
 export default function Summary() {
   const { jobs, loading, error, retry } = useJobsOutlet();
-  const { materials, loading: inventoryLoading } = useInventoryOutlet();
+  const {
+    materials,
+    loading: inventoryLoading,
+    error: inventoryError,
+    retry: retryInventory,
+  } = useInventoryOutlet();
   const { profile, isManagerOrAdmin } = useAuth();
   const isAwf = profile?.role === 'awf';
 
@@ -183,6 +188,21 @@ export default function Summary() {
                 <Skeleton className="h-12" />
                 <Skeleton className="h-12" />
               </div>
+            </section>
+          ) : inventoryError ? (
+            <section
+              role="alert"
+              className="surface flex flex-wrap items-center justify-between gap-3 border-danger/30 p-4"
+            >
+              <div>
+                <p className="font-semibold text-danger dark:text-red-300">
+                  Unable to load stock alerts
+                </p>
+                <p className="text-sm text-slate-600 dark:text-slate-300">{inventoryError}</p>
+              </div>
+              <button type="button" className="btn-secondary" onClick={retryInventory}>
+                Retry
+              </button>
             </section>
           ) : lowStock.length > 0 && (
             <section aria-labelledby="low-stock-heading" className="surface p-4">

@@ -48,15 +48,20 @@ export function useJobAutoCompletion(
       }, msUntilNextSweep(new Date()));
     };
     // Background tabs throttle timers, so a midnight can be missed.
+    // Throttle visibility retries so rapid tab switching never spams retries
+    // when a job is blocked on stock.
+    let lastVisibilityRetryAt = 0;
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'visible') return;
       scheduleMidnight();
+      const now = Date.now();
+      if (now - lastVisibilityRetryAt < 60_000) return;
+      lastVisibilityRetryAt = now;
       completer.retryAll();
     };
 
     scheduleMidnight();
     document.addEventListener('visibilitychange', onVisibilityChange);
-    completer.update(latest.current.jobs);
 
     return () => {
       completer.dispose();
@@ -68,5 +73,5 @@ export function useJobAutoCompletion(
 
   useEffect(() => {
     completerRef.current?.update(jobs);
-  }, [jobs]);
+  }, [jobs, uid, role]);
 }

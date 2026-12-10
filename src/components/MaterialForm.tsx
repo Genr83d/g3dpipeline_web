@@ -17,21 +17,10 @@ export function MaterialForm({
   const [totalQuantity, setTotalQuantity] = useState(initial ? String(initial.totalQuantity) : '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const parsedQuantity = Number(quantity);
-  const parsedTotal = Number(totalQuantity);
-  const canSubmit =
-    name.trim().length > 0 &&
-    unit.trim().length > 0 &&
-    quantity.trim().length > 0 &&
-    totalQuantity.trim().length > 0 &&
-    Number.isFinite(parsedQuantity) &&
-    Number.isFinite(parsedTotal) &&
-    parsedQuantity >= 0 &&
-    parsedTotal > 0 &&
-    parsedQuantity <= parsedTotal;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     const qty = Number(quantity);
     const total = Number(totalQuantity);
     if (!name.trim()) return setError('Material name is required.');
@@ -53,7 +42,7 @@ export function MaterialForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
       <div>
         <label htmlFor="material-name" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
           Material Name
@@ -125,10 +114,10 @@ export function MaterialForm({
         </p>
       )}
       <div className="flex justify-end gap-2 pt-1">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={busy || !canSubmit}>
+        <button type="submit" className="btn-primary" disabled={busy}>
           {busy && (
             <span
               aria-hidden

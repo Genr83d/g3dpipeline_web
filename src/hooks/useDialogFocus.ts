@@ -14,9 +14,25 @@ const FOCUSABLE = [
 const COMPANION = '[data-dialog-companion]';
 
 function focusables(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+  const raw = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => !el.closest('[inert]') && el.getClientRects().length > 0,
   );
+  // A native radio group is a single Tab stop: keep the checked radio (or the
+  // first radio in the group if none is checked) so arrow keys handle movement
+  // inside the group while Tab moves cleanly past it.
+  const radioTarget = new Map<string, HTMLInputElement>();
+  for (const el of raw) {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name) {
+      const existing = radioTarget.get(el.name);
+      if (!existing || el.checked) radioTarget.set(el.name, el);
+    }
+  }
+  return raw.filter((el) => {
+    if (el instanceof HTMLInputElement && el.type === 'radio' && el.name) {
+      return radioTarget.get(el.name) === el;
+    }
+    return true;
+  });
 }
 
 function cycle(root: HTMLElement): HTMLElement[] {

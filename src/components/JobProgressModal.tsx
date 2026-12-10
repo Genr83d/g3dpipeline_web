@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Job } from '../types';
+import { errorMessage } from '../lib/format';
 import { validateCompletedQuantity } from '../lib/jobProgress';
-import { Modal } from './Modal';
 import { FormError } from './FormError';
 
 export interface FormActivity {
@@ -9,21 +9,19 @@ export interface FormActivity {
   busy: boolean;
 }
 
-/** The units-completed form on its own, so it can sit in a dialog or in the
- *  job panel's Units tab. `onActivity` reports unsaved edits and an in-flight
- *  save, which is what lets the host refuse to close mid-way. */
+/** The units-completed form inside the job panel's Units tab. `onActivity`
+ *  reports unsaved edits and an in-flight save, which lets the host refuse to
+ *  close mid-way. */
 export function JobProgressForm({
   job,
   onSave,
   onCancel,
   onActivity,
-  showJobName = true,
 }: {
   job: Job;
   onSave: (completedQuantity: number) => Promise<void>;
   onCancel: () => void;
   onActivity?: (activity: FormActivity) => void;
-  showJobName?: boolean;
 }) {
   const [value, setValue] = useState(String(job.completedQuantity));
   const [error, setError] = useState('');
@@ -33,7 +31,9 @@ export function JobProgressForm({
     setValue(String(job.completedQuantity));
     setError('');
     setBusy(false);
-  }, [job]);
+    // Reset only when switching jobs so live snapshots don't erase unsaved input.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id]);
 
   const dirty = value !== String(job.completedQuantity);
   useEffect(() => {
@@ -54,17 +54,15 @@ export function JobProgressForm({
     setBusy(true);
     try {
       await onSave(Number(value));
-    } catch {
-      setError('Unable to update progress. Try again.');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
     <form className="space-y-5" noValidate onSubmit={handleSubmit}>
-      {showJobName && (
-        <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">{job.name}</p>
-      )}
       <div>
         <label htmlFor="completed-quantity-field" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
           Units completed
@@ -108,29 +106,5 @@ export function JobProgressForm({
         </button>
       </div>
     </form>
-  );
-}
-
-export function JobProgressModal({
-  job,
-  onSave,
-  onClose,
-}: {
-  job: Job | null;
-  onSave: (completedQuantity: number) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal open={job !== null} title="Update Job Progress" onClose={() => !busy && onClose()}>
-      {job && (
-        <JobProgressForm
-          job={job}
-          onSave={onSave}
-          onCancel={onClose}
-          onActivity={(activity) => setBusy(activity.busy)}
-        />
-      )}
-    </Modal>
   );
 }

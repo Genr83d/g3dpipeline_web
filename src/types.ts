@@ -237,5 +237,15 @@ export function parseJobStatus(v: unknown): JobStatus {
 }
 
 export function isOverdue(job: Job, now: Date = new Date()): boolean {
-  return job.status !== 'completed' && job.dueDate.getTime() < now.getTime();
+  if (job.status === 'completed') return false;
+  const endOfDueDay = new Date(
+    job.dueDate.getFullYear(),
+    job.dueDate.getMonth(),
+    job.dueDate.getDate(),
+    23,
+    59,
+    59,
+    999,
+  );
+  return endOfDueDay.getTime() < now.getTime();
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAppearance } from '../context/AppearanceProvider';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -20,6 +20,7 @@ export function Modal({
 }) {
   const { motionReduced } = useAppearance();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   useDialogFocus(dialogRef, open);
 
   useEffect(() => {
@@ -43,8 +44,9 @@ export function Modal({
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="modal-title"
-            className={`surface-strong drafting-frame relative flex max-h-[calc(100dvh-2rem)] w-full flex-col ${size === 'lg' ? 'max-w-2xl' : 'max-w-md'}`}
+            aria-labelledby={titleId}
+            tabIndex={-1}
+            className={`surface-strong drafting-frame relative flex max-h-[calc(100dvh-2rem)] w-full flex-col outline-none ${size === 'lg' ? 'max-w-2xl' : 'max-w-md'}`}
             initial={motionReduced ? false : { y: 24, scale: 0.97, opacity: 0 }}
             animate={{ y: 0, scale: 1, opacity: 1 }}
             exit={motionReduced ? { opacity: 0 } : { y: 12, scale: 0.98, opacity: 0 }}
@@ -53,7 +55,7 @@ export function Modal({
             {/* Header stays pinned; only the body scrolls, so a long form can
                 always reach its own buttons. */}
             <div className="flex shrink-0 items-start justify-between gap-3 p-5 pb-4">
-              <h2 id="modal-title" className="font-display text-lg font-bold tracking-tight">
+              <h2 id={titleId} className="font-display text-lg font-bold tracking-tight">
                 {title}
               </h2>
               <button

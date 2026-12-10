@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, JobSection, UserRole } from '../types';
 import { JobCard } from '../components/JobCard';
 import { JobForm } from '../components/JobForm';
-import { SectionProgressModal } from '../components/SectionProgressModal';
+import { SectionProgressForm } from '../components/SectionProgressModal';
 import { sectionRequiredMessage } from '../lib/jobSections';
 
 const testState = vi.hoisted(() => ({ role: 'staff' as UserRole, uid: 'worker-1' }));
@@ -228,10 +228,10 @@ describe('job sections on the job card', () => {
   });
 });
 
-describe('section progress dialog', () => {
+describe('section progress form', () => {
   it('shows one slider per section with its stored percentage', () => {
     testState.role = 'manager';
-    render(<SectionProgressModal job={job()} onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<SectionProgressForm job={job()} onSave={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByLabelText('Cleaning')).toHaveValue('100');
     expect(screen.getByLabelText('Welding')).toHaveValue('50');
@@ -241,7 +241,7 @@ describe('section progress dialog', () => {
   });
 
   it('disables sections owned by someone else and names their owner', () => {
-    render(<SectionProgressModal job={chairJob()} onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<SectionProgressForm job={chairJob()} onSave={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByLabelText('Design')).toBeEnabled();
     expect(screen.getByLabelText('Routing')).toBeDisabled();
@@ -250,7 +250,7 @@ describe('section progress dialog', () => {
   });
 
   it('marks an unassigned section as such for a collaborator', () => {
-    render(<SectionProgressModal job={job()} onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<SectionProgressForm job={job()} onSave={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByLabelText('Spraying')).toBeDisabled();
     expect(screen.getByText('Unassigned')).toBeInTheDocument();
@@ -259,7 +259,7 @@ describe('section progress dialog', () => {
   it('leaves every section editable for a manager', () => {
     testState.role = 'manager';
     testState.uid = 'boss-1';
-    render(<SectionProgressModal job={chairJob()} onSave={vi.fn()} onClose={vi.fn()} />);
+    render(<SectionProgressForm job={chairJob()} onSave={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByLabelText('Design')).toBeEnabled();
     expect(screen.getByLabelText('Routing')).toBeEnabled();
@@ -269,7 +269,7 @@ describe('section progress dialog', () => {
 
   it('recalculates the overall figure as a slider moves and saves every section', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<SectionProgressModal job={chairJob()} onSave={onSave} onClose={vi.fn()} />);
+    render(<SectionProgressForm job={chairJob()} onSave={onSave} onCancel={vi.fn()} />);
 
     expect(screen.getByText('30% overall')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Design'), { target: { value: '90' } });
@@ -283,20 +283,20 @@ describe('section progress dialog', () => {
     ]);
   });
 
-  it('keeps the dialog open and reports a failed write', async () => {
+  it('keeps the form open and reports a failed write', async () => {
+    const onCancel = vi.fn();
     render(
-      <SectionProgressModal
+      <SectionProgressForm
         job={job()}
         onSave={vi.fn().mockRejectedValue(new Error('denied'))}
-        onClose={vi.fn()}
+        onCancel={onCancel}
       />,
     );
 
     await userEvent.click(screen.getByRole('button', { name: 'Save Progress' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Unable to update section progress. Try again.',
-    );
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('denied');
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save Progress' })).toBeInTheDocument();
   });
 });
 

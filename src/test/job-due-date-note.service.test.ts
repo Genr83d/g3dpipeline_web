@@ -200,10 +200,23 @@ describe('editJob due-date change enforcement', () => {
   it('does not require a note or write audit fields when the deadline is not part of the edit', async () => {
     await editJob(actor, self('manager'), 'job-1', { name: 'Renamed order' });
 
-    expect(firestore.runTransaction).not.toHaveBeenCalled();
-    const payload = firestore.updateDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    const payload = transactionPayload();
     expect(payload).toMatchObject({ name: 'Renamed order', updatedByUid: 'current-user' });
     for (const field of AUDIT_FIELDS) expect(payload).not.toHaveProperty(field);
+  });
+
+  it('omits previousDueDate when the stored job had no dueDate', async () => {
+    firestore.transactionGet.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ status: 'pending', dueDate: null }),
+    });
+    await editJob(actor, self('manager'), 'job-1', {
+      dueDate: new Date('2030-02-01T23:59:59'),
+      dueDateChangeNote: 'Initial deadline set',
+    });
+    const payload = transactionPayload();
+    expect(payload).not.toHaveProperty('previousDueDate');
+    expect(payload.dueDateChangeNote).toBe('Initial deadline set');
   });
 
   it('still enforces the existing manager/admin permission', async () => {

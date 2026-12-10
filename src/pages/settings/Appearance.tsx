@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from 'react';
 import { useAppearance, type TextSize, type ThemeMode } from '../../context/AppearanceProvider';
 import { SettingsShell } from './SettingsShell';
 
@@ -9,17 +10,39 @@ function Segmented<T extends string>({
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
 }) {
+  const buttonsRef = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function onKeyDown(index: number, e: KeyboardEvent<HTMLButtonElement>) {
+    let nextIndex: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIndex = (index + 1) % options.length;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIndex = (index - 1 + options.length) % options.length;
+    } else if (e.key === 'Home') {
+      nextIndex = 0;
+    } else if (e.key === 'End') {
+      nextIndex = options.length - 1;
+    }
+    if (nextIndex === null) return;
+    e.preventDefault();
+    onChange(options[nextIndex].value);
+    buttonsRef.current[nextIndex]?.focus();
+  }
+
   return (
     <fieldset>
       <legend className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">{legend}</legend>
       <div className="flex gap-1 rounded-lg border border-slate-200/70 bg-white/45 p-1 dark:border-slate-800/80 dark:bg-slate-950/25" role="radiogroup">
-        {options.map((o) => (
+        {options.map((o, index) => (
           <button
             key={o.value}
+            ref={(el) => { buttonsRef.current[index] = el; }}
             type="button"
             role="radio"
             aria-checked={value === o.value}
+            tabIndex={value === o.value ? 0 : -1}
             onClick={() => onChange(o.value)}
+            onKeyDown={(e) => onKeyDown(index, e)}
             className={`flex-1 cursor-pointer rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none ${
               value === o.value
                 ? 'bg-white text-primary shadow-sm dark:bg-slate-800 dark:text-indigo-300'

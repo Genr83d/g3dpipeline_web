@@ -60,7 +60,7 @@ export function toDateInputValue(d: Date): string {
 /** Parse a yyyy-mm-dd input into a local end-of-day Date (deadlines are inclusive). */
 export function fromDateInputValue(v: string): Date {
   const [y, m, d] = v.split('-').map(Number);
-  return new Date(y, m - 1, d, 23, 59, 59);
+  return new Date(y, m - 1, d, 23, 59, 59, 999);
 }
 
 /** True when two dates fall on the same local calendar day, ignoring time of day. */

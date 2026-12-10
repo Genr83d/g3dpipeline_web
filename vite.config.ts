@@ -39,10 +39,18 @@ export default defineConfig({
           if (id.includes('framer-motion') || id.includes('motion-dom') || id.includes('motion-utils')) {
             return 'motion';
           }
-          if (id.includes('react-router-dom') || id.includes('@remix-run/router')) {
+          if (
+            id.includes('/node_modules/react-router/') ||
+            id.includes('/node_modules/react-router-dom/') ||
+            id.includes('/node_modules/@remix-run/router/')
+          ) {
             return 'router';
           }
-          if (id.includes('react') || id.includes('react-dom')) {
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/scheduler/')
+          ) {
             return 'react';
           }
           return 'vendor';

@@ -26,9 +26,12 @@ export function formatDays(days: number | null): string {
  *  so a weekend counts. */
 export function formatHours(hours: number | null): string {
   if (hours === null) return '—';
-  if (hours < 1) return `${Math.round(hours * 60)} min`;
-  if (hours < 48) return `${(Math.round(hours * 10) / 10).toFixed(1)} h`;
-  return `${(Math.round((hours / 24) * 10) / 10).toFixed(1)} d`;
+  const clamped = Math.max(0, hours);
+  const roundedMinutes = Math.round(clamped * 60);
+  if (roundedMinutes < 60) return `${roundedMinutes} min`;
+  const roundedHours = Math.round(clamped * 10) / 10;
+  if (roundedHours < 48) return `${roundedHours.toFixed(1)} h`;
+  return `${(Math.round((clamped / 24) * 10) / 10).toFixed(1)} d`;
 }
 
 export type KpiKey = keyof ReportKpis;

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppUser, Job, JobSection, UserRole } from '../types';
-import { AssignJobModal } from '../components/AssignJobModal';
+import { JobTeamForm } from '../components/AssignJobModal';
 import { SECTION_ASSIGNMENT_REQUIRED_MESSAGE } from '../lib/jobSections';
 
 const testState = vi.hoisted(() => ({ role: 'manager' as UserRole }));
@@ -125,7 +125,7 @@ function job(overrides: Partial<Job> = {}): Job {
 
 function renderModal(overrides: Partial<Job> = {}, onSave = vi.fn().mockResolvedValue(undefined)) {
   render(
-    <AssignJobModal
+    <JobTeamForm
       job={job(overrides)}
       onSave={onSave}
       onClear={vi.fn()}

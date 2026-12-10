@@ -144,10 +144,6 @@ function createdPayload() {
   return firestore.setDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 }
 
-function updatePayload() {
-  return firestore.updateDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-}
-
 function transactionPayload() {
   return firestore.transactionUpdate.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 }
@@ -387,7 +383,7 @@ describe('assigning collaborators to sections', () => {
   it('saves the section assignments alongside the collaborator list', async () => {
     await assignJob(actor, self('manager'), 'job-1', collaborators, CHAIR_SECTIONS);
 
-    expect(updatePayload()).toMatchObject({
+    expect(transactionPayload()).toMatchObject({
       collaboratorUids: ['worker-1', 'worker-2'],
       repairProcesses: [
         { name: 'Design', progress: 40, collaboratorUid: 'worker-1' },
@@ -406,7 +402,7 @@ describe('assigning collaborators to sections', () => {
       CHAIR_SECTIONS.map((section) => ({ ...section, collaboratorUid: 'worker-1' })),
     );
 
-    expect(updatePayload().repairProcesses).toEqual([
+    expect(transactionPayload().repairProcesses).toEqual([
       { name: 'Design', progress: 40, collaboratorUid: 'worker-1' },
       { name: 'Routing', progress: 20, collaboratorUid: 'worker-1' },
       { name: 'Metalworking', progress: 0, collaboratorUid: 'worker-1' },
@@ -422,13 +418,13 @@ describe('assigning collaborators to sections', () => {
         { name: 'Design', progress: 0, collaboratorUid: '' },
       ]),
     ).rejects.toThrow(SECTION_ASSIGNMENT_REQUIRED_MESSAGE);
-    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.transactionUpdate).not.toHaveBeenCalled();
   });
 
   it('clears every owner when the whole team is cleared', async () => {
     await unassignJob(actor, 'job-1', CHAIR_SECTIONS);
 
-    expect(updatePayload()).toMatchObject({
+    expect(transactionPayload()).toMatchObject({
       collaboratorUids: [],
       repairProcesses: [
         { name: 'Design', progress: 40 },
@@ -436,7 +432,7 @@ describe('assigning collaborators to sections', () => {
         { name: 'Metalworking', progress: 0 },
       ],
     });
-    for (const section of updatePayload().repairProcesses as Record<string, unknown>[]) {
+    for (const section of transactionPayload().repairProcesses as Record<string, unknown>[]) {
       expect(section).not.toHaveProperty('collaboratorUid');
     }
   });

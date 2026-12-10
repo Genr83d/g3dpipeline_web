@@ -158,9 +158,13 @@ function audit(actor: Actor) {
 }
 
 export async function addMachine(actor: Actor, input: MachineInput): Promise<void> {
+  const name = input.name.trim();
+  if (!name) throw new Error('Machine name is required.');
   const byName = actorDisplayName(actor);
   await addDoc(machinesCol, {
-    ...input,
+    name,
+    location: input.location.trim(),
+    notes: input.notes.trim(),
     procedures: [],
     maintenanceHistory: [],
     createdAt: serverTimestamp(),
@@ -177,8 +181,12 @@ export async function editMachine(
   machineId: string,
   input: MachineInput,
 ): Promise<void> {
+  const name = input.name.trim();
+  if (!name) throw new Error('Machine name is required.');
   await updateDoc(doc(db, 'machines', machineId), {
-    ...input,
+    name,
+    location: input.location.trim(),
+    notes: input.notes.trim(),
     ...audit(actor),
   });
 }
@@ -195,17 +203,23 @@ export async function reportMachineDown(
   if (!canReportMachineDown(actor)) throw new Error('Your account cannot report machines down.');
   const trimmed = reason.trim();
   if (!trimmed) throw new Error('Say what is wrong with the machine.');
-  await updateDoc(doc(db, 'machines', machine.id), {
-    status: 'down',
-    downReason: trimmed,
-    ...(machine.status === 'down'
-      ? {}
-      : {
-          downSince: serverTimestamp(),
-          downReportedByUid: actor.uid,
-          downReportedByName: actorDisplayName(actor),
-        }),
-    ...audit(actor),
+  const ref = doc(db, 'machines', machine.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This machine no longer exists.');
+    const live = parseMachine(snap.id, snap.data());
+    tx.update(ref, {
+      status: 'down',
+      downReason: trimmed,
+      ...(live.status === 'down'
+        ? {}
+        : {
+            downSince: serverTimestamp(),
+            downReportedByUid: actor.uid,
+            downReportedByName: actorDisplayName(actor),
+          }),
+      ...audit(actor),
+    });
   });
 }
 
@@ -216,27 +230,36 @@ export async function assignMachineRepair(
   assignee: AppUser | null,
 ): Promise<void> {
   if (!canAssignMachineRepair(actor)) throw new Error('Only managers and admins assign repairs.');
-  if (machine.status !== 'down') throw new Error('Only a machine that is down needs a repair.');
   if (assignee && assignee.status !== 'active') {
     throw new Error('Repairs can only go to active accounts.');
   }
-  await updateDoc(doc(db, 'machines', machine.id), {
-    ...(assignee
-      ? {
-          repairAssignedToUid: assignee.uid,
-          repairAssignedToName: userDisplayName(assignee),
-          repairAssignedByUid: actor.uid,
-          repairAssignedByName: actorDisplayName(actor),
-          repairAssignedAt: serverTimestamp(),
-        }
-      : {
-          repairAssignedToUid: '',
-          repairAssignedToName: '',
-          repairAssignedByUid: deleteField(),
-          repairAssignedByName: deleteField(),
-          repairAssignedAt: deleteField(),
-        }),
-    ...audit(actor),
+  if (assignee && assignee.role === 'awf') {
+    throw new Error('AWF accounts cannot be assigned machine repairs.');
+  }
+  const ref = doc(db, 'machines', machine.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This machine no longer exists.');
+    const live = parseMachine(snap.id, snap.data());
+    if (live.status !== 'down') throw new Error('Only a machine that is down needs a repair.');
+    tx.update(ref, {
+      ...(assignee
+        ? {
+            repairAssignedToUid: assignee.uid,
+            repairAssignedToName: userDisplayName(assignee),
+            repairAssignedByUid: actor.uid,
+            repairAssignedByName: actorDisplayName(actor),
+            repairAssignedAt: serverTimestamp(),
+          }
+        : {
+            repairAssignedToUid: '',
+            repairAssignedToName: '',
+            repairAssignedByUid: deleteField(),
+            repairAssignedByName: deleteField(),
+            repairAssignedAt: deleteField(),
+          }),
+      ...audit(actor),
+    });
   });
 }
 
@@ -244,35 +267,42 @@ export async function assignMachineRepair(
  *  fields, keeping only who repaired it and when. */
 export async function markMachineRepaired(actor: MachineActor, machine: Machine): Promise<void> {
   if (!canMarkMachineRepaired(actor)) throw new Error('Your account cannot mark machines repaired.');
-  // The breakdown goes into the history before the down fields are cleared, so
-  // a report can total downtime. arrayUnion appends without reading the list
-  // first, and a record needs its start time to have a duration.
-  const record: MachineDowntimeRecord | null =
-    machine.status === 'down' && machine.downSince
-      ? {
-          downSince: machine.downSince,
-          repairedAt: new Date(),
-          reason: machine.downReason,
-          reportedByName: machine.downReportedByName,
-          repairedByName: actorDisplayName(actor),
-          assignedToName: machine.repairAssignedToName,
-        }
-      : null;
-  await updateDoc(doc(db, 'machines', machine.id), {
-    ...(record ? { downtimeHistory: arrayUnion(record) } : {}),
-    status: 'operational',
-    downReason: '',
-    downSince: deleteField(),
-    downReportedByUid: '',
-    downReportedByName: '',
-    repairAssignedToUid: '',
-    repairAssignedToName: '',
-    repairAssignedByUid: deleteField(),
-    repairAssignedByName: deleteField(),
-    repairAssignedAt: deleteField(),
-    lastRepairedAt: serverTimestamp(),
-    lastRepairedByName: actorDisplayName(actor),
-    ...audit(actor),
+  const ref = doc(db, 'machines', machine.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This machine no longer exists.');
+    const live = parseMachine(snap.id, snap.data());
+    // The breakdown goes into the history before the down fields are cleared, so
+    // a report can total downtime. Clamp repairedAt >= downSince to guard
+    // against client clock skew producing negative MTTR.
+    const now = new Date();
+    const record: MachineDowntimeRecord | null =
+      live.status === 'down' && live.downSince
+        ? {
+            downSince: live.downSince,
+            repairedAt: now.getTime() < live.downSince.getTime() ? live.downSince : now,
+            reason: live.downReason,
+            reportedByName: live.downReportedByName,
+            repairedByName: actorDisplayName(actor),
+            assignedToName: live.repairAssignedToName,
+          }
+        : null;
+    tx.update(ref, {
+      ...(record ? { downtimeHistory: arrayUnion(record) } : {}),
+      status: 'operational',
+      downReason: '',
+      downSince: deleteField(),
+      downReportedByUid: '',
+      downReportedByName: '',
+      repairAssignedToUid: '',
+      repairAssignedToName: '',
+      repairAssignedByUid: deleteField(),
+      repairAssignedByName: deleteField(),
+      repairAssignedAt: deleteField(),
+      lastRepairedAt: serverTimestamp(),
+      lastRepairedByName: actorDisplayName(actor),
+      ...audit(actor),
+    });
   });
 }
 

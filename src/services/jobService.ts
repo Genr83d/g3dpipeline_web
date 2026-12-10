@@ -3,7 +3,6 @@ import {
   doc,
   setDoc,
   deleteDoc,
-  updateDoc,
   getDoc,
   getDocs,
   onSnapshot,
@@ -274,14 +273,18 @@ export async function addJob(
   self: Assigner,
   input: JobInput,
 ): Promise<void> {
+  const name = input.name.trim();
+  const customer = input.customer.trim();
+  if (!name) throw new Error('Job name is required.');
+  if (!customer) throw new Error('Customer name is required.');
   const byName = actorDisplayName(actor);
   const quantity = assertValidJobQuantity(input.category, input.quantity);
   const sections = resolveJobSections(input.category, [], input.sectionNames ?? []);
   const ref = doc(jobsCol);
   await setDoc(ref, {
     orderNumber: orderNumberFromDocumentId(ref.id),
-    name: input.name,
-    customer: input.customer,
+    name,
+    customer,
     quantity,
     completedQuantity: 0,
     dueDate: Timestamp.fromDate(input.dueDate),
@@ -345,13 +348,25 @@ export async function startJob(actor: Actor, self: Assigner, jobId: string): Pro
       patch.assignedByName = byName;
       patch.assignedAt = serverTimestamp();
       if (self.role === 'awf') patch.isAwf = true;
+      // Claim any unassigned sections for the self-starting worker so they can
+      // move section progress and complete the job without needing a manager.
+      const storedSections = parseJobSections(data.repairProcesses);
+      if (storedSections.length > 0) {
+        patch.repairProcesses = sectionsToFirestore(
+          storedSections.map((section) =>
+            section.collaboratorUid ? section : { ...section, collaboratorUid: self.uid },
+          ),
+        );
+      }
     }
     tx.update(ref, patch);
   });
 }
 
 /** Manager/admin: assign one or more collaborators to a pending/in-progress
- *  job. Saving any AWF collaborator permanently promotes the job to AWF. */
+ *  job. Saving any AWF collaborator permanently promotes the job to AWF.
+ *  Runs in a transaction so concurrent section progress is preserved and
+ *  completed jobs are never modified. */
 export async function assignJob(
   actor: Actor,
   self: Assigner,
@@ -369,65 +384,129 @@ export async function assignJob(
   }
   const [primary] = collaborators;
   const collaboratorUids = collaborators.map((c) => c.uid);
-  const byName = actorDisplayName(actor);
-  const patch: Record<string, unknown> = {
-    assignedToUid: primary.uid,
-    assignedToName: primary.name,
-    assignedToRole: primary.role,
-    collaborators,
-    collaboratorUids,
-    assignedByUid: actor.uid,
-    assignedByName: byName,
-    assignedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    updatedByUid: actor.uid,
-    updatedByName: byName,
-  };
   // Section ownership travels with the assignment: every section must belong to
   // someone who is still on the job after this save.
   if (sections && sections.length > 0) {
     const assignmentError = validateSectionAssignments(sections, collaboratorUids);
     if (assignmentError) throw new Error(assignmentError);
-    patch.repairProcesses = sectionsToFirestore(sections);
   }
-  if (collaboratorsRequireAwf(collaborators)) patch.isAwf = true;
-  await updateDoc(doc(db, 'jobs', jobId), patch);
+  const byName = actorDisplayName(actor);
+  const ref = doc(db, 'jobs', jobId);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This job no longer exists.');
+    const data = snap.data();
+    if (parseJobStatus(data.status) === 'completed') {
+      throw new Error('Completed jobs cannot be reassigned.');
+    }
+
+    const patch: Record<string, unknown> = {
+      assignedToUid: primary.uid,
+      assignedToName: primary.name,
+      assignedToRole: primary.role,
+      collaborators,
+      collaboratorUids,
+      assignedByUid: actor.uid,
+      assignedByName: byName,
+      assignedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      updatedByUid: actor.uid,
+      updatedByName: byName,
+    };
+
+    const storedSections = parseJobSections(data.repairProcesses);
+    if (sections && sections.length > 0) {
+      // Preserve live section percentages while applying the new owners.
+      const liveProgressByName = new Map(
+        storedSections.map((s) => [s.name.trim().toLowerCase(), s.progress]),
+      );
+      const merged = sections.map((s) => ({
+        ...s,
+        progress: liveProgressByName.get(s.name.trim().toLowerCase()) ?? s.progress,
+      }));
+      patch.repairProcesses = sectionsToFirestore(merged);
+    } else if (storedSections.length > 0) {
+      const cleaned = clearRemovedCollaborators(storedSections, collaboratorUids);
+      const changed = cleaned.some(
+        (s, i) => s.collaboratorUid !== storedSections[i]?.collaboratorUid,
+      );
+      if (changed) {
+        patch.repairProcesses = sectionsToFirestore(cleaned);
+      }
+    }
+
+    if (collaboratorsRequireAwf(collaborators)) patch.isAwf = true;
+    tx.update(ref, patch);
+  });
 }
 
-/** Manager/admin: clear assignment/collaborators. Rules remain the source of truth. */
+/** Manager/admin: clear assignment/collaborators on a pending job. Rules
+ *  remain the source of truth; the transaction reads live section progress so
+ *  nothing is lost. */
 export async function unassignJob(
   actor: Actor,
   jobId: string,
   sections: readonly JobSection[] = [],
 ): Promise<void> {
   const byName = actorDisplayName(actor);
-  // Clearing the team leaves every section unassigned until someone reassigns
-  // it. Names and percentages are untouched.
-  const unassignedSections = clearRemovedCollaborators(sections, []);
-  await updateDoc(doc(db, 'jobs', jobId), {
-    ...(unassignedSections.length > 0
-      ? { repairProcesses: sectionsToFirestore(unassignedSections) }
-      : {}),
-    assignedToUid: '',
-    assignedToName: '',
-    assignedToRole: '',
-    collaborators: [],
-    collaboratorUids: [],
-    assignedByUid: deleteField(),
-    assignedByName: deleteField(),
-    assignedAt: deleteField(),
-    updatedAt: serverTimestamp(),
-    updatedByUid: actor.uid,
-    updatedByName: byName,
+  const ref = doc(db, 'jobs', jobId);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This job no longer exists.');
+    const data = snap.data();
+    if (parseJobStatus(data.status) !== 'pending') {
+      throw new Error('Only pending jobs can be unassigned.');
+    }
+    const storedSections = parseJobSections(data.repairProcesses);
+    const sourceSections = storedSections.length > 0 ? storedSections : sections;
+    const unassignedSections = clearRemovedCollaborators(sourceSections, []);
+    tx.update(ref, {
+      ...(unassignedSections.length > 0
+        ? { repairProcesses: sectionsToFirestore(unassignedSections) }
+        : {}),
+      assignedToUid: '',
+      assignedToName: '',
+      assignedToRole: '',
+      collaborators: [],
+      collaboratorUids: [],
+      assignedByUid: deleteField(),
+      assignedByName: deleteField(),
+      assignedAt: deleteField(),
+      updatedAt: serverTimestamp(),
+      updatedByUid: actor.uid,
+      updatedByName: byName,
+    });
   });
 }
 
+function normalizeMaterialKey(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 function normalizedName(data: Record<string, unknown>): string {
-  return typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
+  return typeof data.name === 'string' ? normalizeMaterialKey(data.name) : '';
+}
+
+function indexInventoryRefs(
+  docs: readonly { ref: DocumentReference; data: () => Record<string, unknown> }[],
+): Map<string, DocumentReference | 'ambiguous'> {
+  const map = new Map<string, DocumentReference | 'ambiguous'>();
+  for (const d of docs) {
+    const key = normalizedName(d.data());
+    if (!key) continue;
+    map.set(key, map.has(key) ? 'ambiguous' : d.ref);
+  }
+  return map;
 }
 
 function storedQuantity(data: Record<string, unknown>): number {
   return typeof data.quantity === 'number' ? data.quantity : 0;
+}
+
+function storedTotalQuantity(data: Record<string, unknown>): number {
+  return typeof data.totalQuantity === 'number' ? data.totalQuantity : 0;
 }
 
 const JOB_NOT_FINISHED_MESSAGE = 'This job is not finished yet:';
@@ -499,9 +578,7 @@ async function completeJobAs(
       .filter((d) => d.id !== jobId && resolveJobTags(d.data()).includes(tag))
       .reduce((sum, d) => sum + storedQuantity(d.data()), 0);
 
-  const materialRefs = new Map<string, DocumentReference>(
-    (inventorySnap?.docs ?? []).map((d) => [normalizedName(d.data()), d.ref] as const),
-  );
+  const materialRefs = indexInventoryRefs(inventorySnap?.docs ?? []);
 
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(jobRef);
@@ -553,17 +630,26 @@ async function completeJobAs(
     // Every material is read and checked before anything is written: a
     // transaction cannot read after a write, and a job that cannot pay for all
     // of its materials must not be left having spent some of them.
-    const deductions: Array<{ ref: DocumentReference; remaining: number }> = [];
-    const demands = materialsConsumed(resolveJobTags(data), quantity, previousCompleted);
-    if (demands.length > 0 && !consumesStock) {
+    const liveTags = resolveJobTags(data);
+    if (liveTags.length > 0 && !consumesStock) {
       throw new Error('This job was tagged while it was being completed. Try again.');
     }
+    const deductions: Array<{ ref: DocumentReference; remaining: number }> = [];
+    const demands = materialsConsumed(liveTags, quantity, previousCompleted);
     for (const demand of demands) {
-      const ref = materialRefs.get(demand.material.trim().toLowerCase());
+      const ref = materialRefs.get(normalizeMaterialKey(demand.material));
+      if (ref === 'ambiguous') {
+        throw new Error(
+          `Multiple “${demand.material}” entries exist in inventory; resolve duplicates before completing.`,
+        );
+      }
       if (!ref) {
         throw new Error(`No “${demand.material}” material found in inventory.`);
       }
       const materialSnap = await tx.get(ref);
+      if (!materialSnap.exists()) {
+        throw new Error(`No “${demand.material}” material found in inventory.`);
+      }
       const inStock = storedQuantity(materialSnap.data() ?? {});
       if (inStock < demand.units) {
         throw new Error(
@@ -585,6 +671,8 @@ async function completeJobAs(
     // An auto-completion credits whoever finished the work; a legacy job with
     // no recorded updater falls back to the caller.
     const finisherUid = typeof data.updatedByUid === 'string' ? data.updatedByUid.trim() : '';
+    const finisherName =
+      typeof data.updatedByName === 'string' ? data.updatedByName.trim() : '';
     const creditFinisher = autoCompleteAsOf !== null && finisherUid !== '';
 
     tx.update(jobRef, {
@@ -599,12 +687,12 @@ async function completeJobAs(
           ? Timestamp.fromDate(autoCompletionTime(lastUpdatedAt))
           : serverTimestamp(),
       completedByUid: creditFinisher ? finisherUid : actor.uid,
-      completedByName: creditFinisher
-        ? typeof data.updatedByName === 'string'
-          ? data.updatedByName.trim()
-          : ''
-        : byName,
-      ...(autoCompleteAsOf ? { autoCompleted: true } : {}),
+      completedByName: creditFinisher ? finisherName || byName : byName,
+      ...(autoCompleteAsOf
+        ? { autoCompleted: true }
+        : data.autoCompleted === true
+          ? { autoCompleted: deleteField() }
+          : {}),
       updatedAt: serverTimestamp(),
       updatedByUid: actor.uid,
       updatedByName: byName,
@@ -632,19 +720,23 @@ export async function restoreJob(actor: Actor, jobId: string): Promise<void> {
   const byName = actorDisplayName(actor);
   const ref = doc(db, 'jobs', jobId);
 
-  const [completedSnap, inventorySnap] = await Promise.all([
-    getDocs(query(jobsCol, where('status', '==', 'completed'))),
-    getDocs(inventoryCol),
-  ]);
+  const initial = await getDoc(ref);
+  if (!initial.exists()) throw new Error('This job no longer exists.');
+  const refundsStock = resolveJobTags(initial.data()).length > 0;
+
+  const [completedSnap, inventorySnap] = refundsStock
+    ? await Promise.all([
+        getDocs(query(jobsCol, where('status', '==', 'completed'))),
+        getDocs(inventoryCol),
+      ])
+    : [null, null];
 
   const previousCompleted = (tag: JobTag): number =>
-    completedSnap.docs
+    (completedSnap?.docs ?? [])
       .filter((d) => d.id !== jobId && resolveJobTags(d.data()).includes(tag))
       .reduce((sum, d) => sum + storedQuantity(d.data()), 0);
 
-  const materialRefs = new Map<string, DocumentReference>(
-    inventorySnap.docs.map((d) => [normalizedName(d.data()), d.ref] as const),
-  );
+  const materialRefs = indexInventoryRefs(inventorySnap?.docs ?? []);
 
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
@@ -654,32 +746,52 @@ export async function restoreJob(actor: Actor, jobId: string): Promise<void> {
       throw new Error('Only completed jobs can be restored.');
     }
 
+    const liveTags = resolveJobTags(data);
+    if (liveTags.length > 0 && !refundsStock) {
+      throw new Error('This job changed while it was being restored. Try again.');
+    }
+
     // Every material is read before anything is written, for the same reason
     // completing one is: a transaction cannot read after a write, and a
     // restore that cannot return all of its stock must not return part of it
     // and leave the job pending with the books half-corrected.
-    const refunds: Array<{ ref: DocumentReference; restored: number }> = [];
-    for (const demand of materialsConsumed(
-      resolveJobTags(data),
-      storedQuantity(data),
-      previousCompleted,
-    )) {
-      const materialRef = materialRefs.get(demand.material.trim().toLowerCase());
+    const refunds: Array<{
+      ref: DocumentReference;
+      restored: number;
+      nextTotal?: number;
+    }> = [];
+    for (const demand of materialsConsumed(liveTags, storedQuantity(data), previousCompleted)) {
+      const materialRef = materialRefs.get(normalizeMaterialKey(demand.material));
+      if (materialRef === 'ambiguous') {
+        throw new Error(
+          `Multiple “${demand.material}” entries exist in inventory; resolve duplicates before restoring.`,
+        );
+      }
       if (!materialRef) {
         throw new Error(
           `No “${demand.material}” material found in inventory to return its stock to.`,
         );
       }
       const materialSnap = await tx.get(materialRef);
+      if (!materialSnap.exists()) {
+        throw new Error(
+          `No “${demand.material}” material found in inventory to return its stock to.`,
+        );
+      }
+      const materialData = materialSnap.data() ?? {};
+      const restored = storedQuantity(materialData) + demand.units;
+      const total = storedTotalQuantity(materialData);
       refunds.push({
         ref: materialRef,
-        restored: storedQuantity(materialSnap.data() ?? {}) + demand.units,
+        restored,
+        ...(total > 0 && restored > total ? { nextTotal: restored } : {}),
       });
     }
 
     for (const refund of refunds) {
       tx.update(refund.ref, {
         quantity: refund.restored,
+        ...(refund.nextTotal !== undefined ? { totalQuantity: refund.nextTotal } : {}),
         updatedAt: serverTimestamp(),
         updatedByUid: actor.uid,
         updatedByName: byName,
@@ -751,30 +863,47 @@ export async function editJob(
     throw new Error('Only managers and admins can edit jobs.');
   }
   const byName = actorDisplayName(actor);
-  const patch: Record<string, unknown> = {
+  const basePatch: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
     updatedByUid: actor.uid,
     updatedByName: byName,
   };
-  if (edit.name !== undefined) patch.name = edit.name;
-  if (edit.customer !== undefined) patch.customer = edit.customer;
-  if (edit.category !== undefined) patch.category = edit.category;
-  if (edit.tags !== undefined) patch.tags = parseJobTags(edit.tags);
-  if (edit.isAwf !== undefined) patch.isAwf = edit.isAwf;
+  if (edit.name !== undefined) {
+    const name = edit.name.trim();
+    if (!name) throw new Error('Job name is required.');
+    basePatch.name = name;
+  }
+  if (edit.customer !== undefined) {
+    const customer = edit.customer.trim();
+    if (!customer) throw new Error('Customer name is required.');
+    basePatch.customer = customer;
+  }
+  if (edit.category !== undefined) basePatch.category = edit.category;
+  if (edit.tags !== undefined) basePatch.tags = parseJobTags(edit.tags);
+  if (edit.isAwf !== undefined) basePatch.isAwf = edit.isAwf;
 
   const editsDueDate = edit.dueDate !== undefined;
   const touchesQuantity = edit.quantity !== undefined || edit.category !== undefined;
   const touchesSections = edit.sectionNames !== undefined;
-  if (!editsDueDate && !touchesQuantity && !touchesSections) {
-    await updateDoc(doc(db, 'jobs', jobId), patch);
-    return;
-  }
 
   const ref = doc(db, 'jobs', jobId);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error('This job no longer exists.');
     const data = snap.data();
+    if (parseJobStatus(data.status) === 'completed') {
+      throw new Error('Completed jobs cannot be edited.');
+    }
+    if (edit.isAwf === false) {
+      const collaborators = parseCollaborators(data);
+      if (collaboratorsRequireAwf(collaborators)) {
+        throw new Error('Remove AWF collaborators before removing the AWF tag.');
+      }
+    }
+
+    // Build a fresh patch inside the transaction callback so retries never
+    // carry over mutations from a superseded attempt.
+    const txPatch: Record<string, unknown> = { ...basePatch };
 
     // Quantity/category edits validate the effective pair against the
     // centralized config. Legacy over-limit records stay readable and accept
@@ -792,7 +921,7 @@ export async function editJob(
       if (nextQuantity < storedCompleted) {
         throw new Error('The total quantity cannot be less than the completed quantity.');
       }
-      patch.quantity = nextQuantity;
+      txPatch.quantity = nextQuantity;
     }
 
     // Sections are merged against the stored list so an unchanged name keeps
@@ -802,7 +931,7 @@ export async function editJob(
     if (touchesSections) {
       const category = edit.category ?? parseJobCategory(data.category);
       const stored = parseJobSections(data.repairProcesses);
-      patch.repairProcesses = sectionsToFirestore(
+      txPatch.repairProcesses = sectionsToFirestore(
         resolveJobSections(category, stored, edit.sectionNames ?? []),
       );
     }
@@ -817,16 +946,18 @@ export async function editJob(
       if (dueDateChanged) {
         const note = (edit.dueDateChangeNote ?? '').trim();
         if (!note) throw new Error('Add a reason for changing the deadline.');
-        patch.dueDate = Timestamp.fromDate(edit.dueDate!);
-        patch.previousDueDate = data.dueDate ?? null;
-        patch.dueDateChangeNote = note;
-        patch.dueDateChangedAt = serverTimestamp();
-        patch.dueDateChangedByUid = actor.uid;
-        patch.dueDateChangedByName = byName;
+        txPatch.dueDate = Timestamp.fromDate(edit.dueDate!);
+        if (data.dueDate != null) {
+          txPatch.previousDueDate = data.dueDate;
+        }
+        txPatch.dueDateChangeNote = note;
+        txPatch.dueDateChangedAt = serverTimestamp();
+        txPatch.dueDateChangedByUid = actor.uid;
+        txPatch.dueDateChangedByName = byName;
       }
     }
 
-    tx.update(ref, patch);
+    tx.update(ref, txPatch);
   });
 }
 
@@ -895,6 +1026,9 @@ export async function updateSectionProgress({
   sections,
   currentUser,
 }: UpdateSectionProgressInput): Promise<void> {
+  if (sections.length === 0) {
+    throw new Error('At least one section is required.');
+  }
   const ref = doc(db, 'jobs', jobId);
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
