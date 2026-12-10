@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAppearance } from '../context/AppearanceProvider';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -23,10 +23,10 @@ function useWideViewport(): boolean {
 
 /** A slide-over work surface for one record: a job, a machine.
  *
- *  It keeps Modal's contract — role="dialog", aria-modal, the shared
- *  `modal-title` label, Escape and backdrop to close, a pinned header and a
- *  scrolling body — and adds a tab strip and a pinned footer. Docked right on
- *  wide screens; a near-full-height bottom sheet on phones.
+ *  It keeps Modal's contract — role="dialog", aria-modal, a unique labelled
+ *  heading, Escape and backdrop to close, a pinned header and a scrolling
+ *  body — and adds a tab strip. Docked right on wide screens; a
+ *  near-full-height bottom sheet on phones.
  *
  *  Closing goes through `onClose` every time, so the owner can refuse it (for
  *  example while a form has unsaved edits). */
@@ -35,7 +35,6 @@ export function SidePanel({
   title,
   meta,
   tabs,
-  footer,
   onClose,
   children,
 }: {
@@ -43,13 +42,13 @@ export function SidePanel({
   title: string;
   meta?: ReactNode;
   tabs?: ReactNode;
-  footer?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
   const { motionReduced } = useAppearance();
   const wide = useWideViewport();
   const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   useDialogFocus(panelRef, open);
 
   useEffect(() => {
@@ -76,7 +75,7 @@ export function SidePanel({
             ref={panelRef}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="modal-title"
+            aria-labelledby={titleId}
             tabIndex={-1}
             className="surface-strong drafting-frame fixed inset-x-0 bottom-0 flex h-[calc(100dvh-1rem)] flex-col rounded-b-none outline-none sm:inset-y-0 sm:right-0 sm:left-auto sm:h-dvh sm:w-full sm:max-w-xl sm:rounded-none sm:border-y-0 sm:border-r-0"
             initial={motionReduced ? false : offscreen}
@@ -87,7 +86,7 @@ export function SidePanel({
             <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-5 pb-3">
               <div className="min-w-0">
                 <h2
-                  id="modal-title"
+                  id={titleId}
                   className="line-clamp-2 font-display text-xl font-bold tracking-tight text-ink dark:text-slate-50"
                 >
                   {title}
@@ -106,11 +105,6 @@ export function SidePanel({
             </div>
             {tabs && <div className="shrink-0 px-5">{tabs}</div>}
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">{children}</div>
-            {footer && (
-              <div className="shrink-0 border-t border-[var(--surface-border)] bg-[var(--surface-bg-strong)] px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-                {footer}
-              </div>
-            )}
           </motion.div>
         </motion.div>
       )}

@@ -114,10 +114,6 @@ function createdPayload() {
   return firestore.setDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 }
 
-function updatePayload() {
-  return firestore.updateDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
-}
-
 function transactionPayload() {
   return firestore.transactionUpdate.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 }
@@ -183,7 +179,7 @@ describe('order numbers are written once, at creation', () => {
   });
 
   it('never rewrites the number while editing, assigning, or clearing a team', async () => {
-    firestore.transactionGet.mockResolvedValueOnce({
+    firestore.transactionGet.mockResolvedValue({
       exists: () => true,
       data: () => ({ status: 'pending', category: 'manufacturing', quantity: 5 }),
     });
@@ -191,15 +187,15 @@ describe('order numbers are written once, at creation', () => {
     expect(transactionPayload()).not.toHaveProperty('orderNumber');
 
     await editJob(actor, self('manager'), 'job-1', { name: 'Renamed again' });
-    expect(updatePayload()).not.toHaveProperty('orderNumber');
+    expect(transactionPayload()).not.toHaveProperty('orderNumber');
 
     await assignJob(actor, self('manager'), 'job-1', [
       { uid: 'staff-1', name: 'Staff One', role: 'staff' },
     ]);
-    expect(updatePayload()).not.toHaveProperty('orderNumber');
+    expect(transactionPayload()).not.toHaveProperty('orderNumber');
 
     await unassignJob(actor, 'job-1');
-    expect(updatePayload()).not.toHaveProperty('orderNumber');
+    expect(transactionPayload()).not.toHaveProperty('orderNumber');
   });
 
   it('never rewrites the number while starting, progressing, completing, or restoring', async () => {

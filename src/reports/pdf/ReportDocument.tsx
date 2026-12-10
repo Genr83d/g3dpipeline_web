@@ -231,12 +231,12 @@ function TitleBlock({ report, logoSrc }: { report: ReportData; logoSrc: string }
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-          <View>
+          <View style={{ flex: 1, marginRight: 12 }}>
             <Text
               style={{
                 fontFamily: pdfFonts.sans,
                 fontWeight: 700,
-                fontSize: 30,
+                fontSize: report.periodLabel.length > 18 ? 22 : 30,
                 letterSpacing: -0.6,
                 color: '#ffffff',
               }}
@@ -654,7 +654,7 @@ function Maintenance({ report }: { report: ReportData }) {
       ) : (
         serviced.map((m, i) => (
             <Table
-              key={m.name}
+              key={`${m.name}-${i}`}
               zebra={false}
               lead={
                 <>
@@ -787,7 +787,7 @@ function Downtime({ report }: { report: ReportData }) {
       )}
       {machines.map((m, index) => (
         <Table
-          key={m.name}
+          key={`${m.name}-${index}`}
           zebra={false}
           dense
           footer={index === machines.length - 1 ? downtimeNote : undefined}

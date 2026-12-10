@@ -109,7 +109,7 @@ export function ThroughputChart({
             style={{
               position: 'absolute',
               top: plotH + 3,
-              left: AXIS_W + groupW * i + groupW / 2 - 20,
+              left: Math.min(width - 40, Math.max(AXIS_W, AXIS_W + groupW * i + groupW / 2 - 20)),
               width: 40,
               textAlign: 'center',
               fontFamily: pdfFonts.mono,

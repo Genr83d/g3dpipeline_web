@@ -16,10 +16,10 @@ export function MachineForm({
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const canSubmit = name.trim().length > 0 && location.trim().length > 0;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!name.trim()) return setError('Machine name is required.');
     if (!location.trim()) return setError('Location is required.');
     setError('');
@@ -36,7 +36,7 @@ export function MachineForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
+    <form onSubmit={handleSubmit} className="space-y-5" noValidate>
       <div>
         <label htmlFor="machine-name" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
           Machine Name
@@ -80,10 +80,10 @@ export function MachineForm({
         </p>
       )}
       <div className="flex justify-end gap-2 pt-1">
-        <button type="button" className="btn-ghost" onClick={onCancel}>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="btn-primary" disabled={busy || !canSubmit}>
+        <button type="submit" className="btn-primary" disabled={busy}>
           {busy && (
             <span
               aria-hidden

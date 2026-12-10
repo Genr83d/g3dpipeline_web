@@ -1,20 +1,38 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const firestore = vi.hoisted(() => ({
-  collection: vi.fn(() => ({ kind: 'collection' })),
-  doc: vi.fn((_db: unknown, collectionName: string, id: string) => ({ collectionName, id })),
-  addDoc: vi.fn(async (_col: unknown, _data: Record<string, unknown>) => ({ id: 'new' })),
-  deleteDoc: vi.fn(async (_ref: unknown) => undefined),
-  updateDoc: vi.fn(async (_ref: unknown, _patch: Record<string, unknown>) => undefined),
-  onSnapshot: vi.fn(() => vi.fn()),
-  query: vi.fn(),
-  orderBy: vi.fn(),
-  where: vi.fn(),
-  getDocs: vi.fn(),
-  runTransaction: vi.fn(),
-  serverTimestamp: vi.fn(() => ({ kind: 'serverTimestamp' })),
-  deleteField: vi.fn(() => ({ kind: 'deleteField' })),
-}));
+const firestore = vi.hoisted(() => {
+  const transactionGet = vi.fn(async (_ref: unknown) => ({
+    id: 'h1',
+    exists: () => true,
+    data: () => ({}) as Record<string, unknown>,
+  }));
+  const transactionUpdate = vi.fn((_ref: unknown, _patch: Record<string, unknown>) => undefined);
+  return {
+    collection: vi.fn(() => ({ kind: 'collection' })),
+    doc: vi.fn((_db: unknown, collectionName: string, id: string) => ({ collectionName, id })),
+    addDoc: vi.fn(async (_col: unknown, _data: Record<string, unknown>) => ({ id: 'new' })),
+    deleteDoc: vi.fn(async (_ref: unknown) => undefined),
+    updateDoc: vi.fn(async (_ref: unknown, _patch: Record<string, unknown>) => undefined),
+    onSnapshot: vi.fn(() => vi.fn()),
+    query: vi.fn(),
+    orderBy: vi.fn(),
+    where: vi.fn(),
+    getDocs: vi.fn(),
+    transactionGet,
+    transactionUpdate,
+    runTransaction: vi.fn(
+      async (
+        _db: unknown,
+        callback: (tx: {
+          get: typeof transactionGet;
+          update: typeof transactionUpdate;
+        }) => Promise<unknown>,
+      ) => callback({ get: transactionGet, update: transactionUpdate }),
+    ),
+    serverTimestamp: vi.fn(() => ({ kind: 'serverTimestamp' })),
+    deleteField: vi.fn(() => ({ kind: 'deleteField' })),
+  };
+});
 
 vi.mock('firebase/firestore', () => ({
   ...firestore,
@@ -68,7 +86,25 @@ const kim: AppUser = {
 };
 
 function lastUpdate(): Record<string, unknown> {
-  return firestore.updateDoc.mock.calls.at(-1)![1];
+  return firestore.transactionUpdate.mock.calls.at(-1)![1];
+}
+
+function liveHazardDoc(h: Hazard) {
+  firestore.transactionGet.mockResolvedValueOnce({
+    id: h.id,
+    exists: () => true,
+    data: () => ({
+      title: h.title,
+      description: h.description,
+      location: h.location,
+      severity: h.severity,
+      status: h.status,
+      reportedByUid: h.reportedByUid,
+      reportedByName: h.reportedByName,
+      assignedToUid: h.assignedToUid,
+      assignedToName: h.assignedToName,
+    }),
+  });
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -208,7 +244,9 @@ describe('hazard service writes', () => {
   });
 
   it('assigns with an audit trail, and clears it again', async () => {
-    await assignHazard(actor('manager'), hazard(), kim);
+    const open = hazard();
+    liveHazardDoc(open);
+    await assignHazard(actor('manager'), open, kim);
     expect(lastUpdate()).toMatchObject({
       assignedToUid: 'staff-2',
       assignedToName: 'Kim',
@@ -216,7 +254,9 @@ describe('hazard service writes', () => {
       assignedAt: { kind: 'serverTimestamp' },
     });
 
-    await assignHazard(actor('manager'), hazard({ assignedToUid: 'staff-2' }), null);
+    const assigned = hazard({ assignedToUid: 'staff-2' });
+    liveHazardDoc(assigned);
+    await assignHazard(actor('manager'), assigned, null);
     expect(lastUpdate()).toMatchObject({
       assignedToUid: '',
       assignedToName: '',
@@ -226,22 +266,27 @@ describe('hazard service writes', () => {
   });
 
   it('refuses assignment by staff and to inactive accounts', async () => {
-    await expect(assignHazard(actor('staff'), hazard(), kim)).rejects.toThrow(
+    const open = hazard();
+    liveHazardDoc(open);
+    await expect(assignHazard(actor('staff'), open, kim)).rejects.toThrow(
       'Only managers and admins assign hazards.',
     );
     await expect(
-      assignHazard(actor('manager'), hazard(), { ...kim, status: 'disabled' }),
+      assignHazard(actor('manager'), open, { ...kim, status: 'disabled' }),
     ).rejects.toThrow('Hazards can only go to active accounts.');
-    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.transactionUpdate).not.toHaveBeenCalled();
   });
 
   it('lets the assignee start and resolve with a note', async () => {
     const mine = hazard({ assignedToUid: 'staff-2' });
     const kimActor = actor('staff', 'staff-2');
+    liveHazardDoc(mine);
     await startHazard(kimActor, mine);
     expect(lastUpdate()).toMatchObject({ status: 'inProgress', updatedByUid: 'staff-2' });
 
-    await resolveHazard(kimActor, { ...mine, status: 'inProgress' }, '  Fitted a drip tray ');
+    const active = { ...mine, status: 'inProgress' as const };
+    liveHazardDoc(active);
+    await resolveHazard(kimActor, active, '  Fitted a drip tray ');
     expect(lastUpdate()).toMatchObject({
       status: 'resolved',
       resolutionNote: 'Fitted a drip tray',
@@ -255,14 +300,17 @@ describe('hazard service writes', () => {
     await expect(resolveHazard(actor('staff', 'staff-2'), mine, ' ')).rejects.toThrow(
       'Say what was done to make it safe.',
     );
+    liveHazardDoc(mine);
     await expect(resolveHazard(actor('staff', 'staff-9'), mine, 'Done')).rejects.toThrow(
       'Only the assignee or a manager can resolve this.',
     );
-    expect(firestore.updateDoc).not.toHaveBeenCalled();
+    expect(firestore.transactionUpdate).not.toHaveBeenCalled();
   });
 
   it('reopens by clearing the resolution', async () => {
-    await reopenHazard(actor('admin'), hazard({ status: 'resolved' }));
+    const resolved = hazard({ status: 'resolved' });
+    liveHazardDoc(resolved);
+    await reopenHazard(actor('admin'), resolved);
     expect(lastUpdate()).toMatchObject({
       status: 'open',
       resolutionNote: { kind: 'deleteField' },
@@ -273,7 +321,9 @@ describe('hazard service writes', () => {
   });
 
   it('lets the reporter correct details, and only admins delete', async () => {
-    await updateHazardDetails(actor('staff', 'staff-1'), hazard(), {
+    const open = hazard();
+    liveHazardDoc(open);
+    await updateHazardDetails(actor('staff', 'staff-1'), open, {
       title: 'Oil leak',
       description: '',
       location: '',
@@ -281,8 +331,8 @@ describe('hazard service writes', () => {
     });
     expect(lastUpdate()).toMatchObject({ title: 'Oil leak', severity: 'high' });
 
-    await expect(deleteHazard(actor('manager'), hazard())).rejects.toThrow('Only admins delete hazards.');
-    await deleteHazard(actor('admin'), hazard());
+    await expect(deleteHazard(actor('manager'), open)).rejects.toThrow('Only admins delete hazards.');
+    await deleteHazard(actor('admin'), open);
     expect(firestore.deleteDoc).toHaveBeenCalledWith({ collectionName: 'hazards', id: 'h1' });
   });
 });

@@ -44,11 +44,19 @@ export interface JobFormValues {
   sectionNames: string[];
 }
 
-type FieldKey = 'name' | 'customer' | 'quantity' | 'dueDate' | 'dueDateChangeNote' | 'sections';
+type FieldKey =
+  | 'name'
+  | 'customer'
+  | 'category'
+  | 'quantity'
+  | 'dueDate'
+  | 'dueDateChangeNote'
+  | 'sections';
 
 const FIELD_IDS: Readonly<Record<FieldKey, string>> = {
   name: 'job-name',
   customer: 'job-customer',
+  category: 'job-category',
   quantity: 'job-qty',
   dueDate: 'job-due',
   dueDateChangeNote: 'due-date-change-note-field',
@@ -131,10 +139,11 @@ export function JobForm({
 
   // Existing sections whose names no longer appear lose their progress and
   // owner on save — say so while it can still be undone, not after.
+  const loweredSectionNames = new Set(sectionNames.map((n) => n.trim().toLowerCase()));
   const droppedSections = initial
     ? initial.repairProcesses.filter(
         (section) =>
-          !sectionNames.includes(section.name) &&
+          !loweredSectionNames.has(section.name.trim().toLowerCase()) &&
           (section.progress > 0 || section.collaboratorUid.trim().length > 0),
       )
     : [];
@@ -184,6 +193,12 @@ export function JobForm({
       (quantityConfig.usesQuantity ? Number(quantity.trim()) : NORMALIZED_QUANTITY) <
         initial.completedQuantity
     ) {
+      if (!quantityConfig.usesQuantity) {
+        return setError(
+          `This job already has ${initial.completedQuantity} completed units and cannot be switched to a single-deliverable type.`,
+          'category',
+        );
+      }
       return setError(
         'The total quantity cannot be less than the completed quantity.',
         'quantity',
@@ -276,6 +291,7 @@ export function JobForm({
             value={category}
             required
             onChange={(e) => setCategory(e.target.value as JobCategory)}
+            {...invalid('category')}
           >
             {JOB_CATEGORY_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>

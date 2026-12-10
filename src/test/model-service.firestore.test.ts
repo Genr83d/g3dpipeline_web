@@ -272,10 +272,10 @@ describe('job category persistence', () => {
     await assignJob(actor, self('manager'), 'job-1', [
       { uid: 'staff-1', name: 'Staff One', role: 'staff' },
     ]);
-    expect(lastWritePayload(firestore.updateDoc)).not.toHaveProperty('category');
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).not.toHaveProperty('category');
 
     await unassignJob(actor, 'job-1');
-    expect(lastWritePayload(firestore.updateDoc)).not.toHaveProperty('category');
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).not.toHaveProperty('category');
   });
 
   it('does not replace category while starting or completing a job', async () => {
@@ -335,10 +335,33 @@ describe('persistent AWF classification writes', () => {
 
   it('allows managers and admins to explicitly change classification while editing', async () => {
     await editJob(actor, self('manager'), 'job-1', { isAwf: false });
-    expect(lastWritePayload(firestore.updateDoc)).toMatchObject({ isAwf: false });
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).toMatchObject({ isAwf: false });
 
     await editJob(actor, self('admin'), 'job-1', { isAwf: true });
-    expect(lastWritePayload(firestore.updateDoc)).toMatchObject({ isAwf: true });
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).toMatchObject({ isAwf: true });
+  });
+
+  it('refuses editing a completed job or clearing isAwf while an AWF collaborator is assigned', async () => {
+    firestore.transactionGet.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({ status: 'completed' }),
+    });
+    await expect(editJob(actor, self('admin'), 'job-1', { name: 'Nope' })).rejects.toThrow(
+      'Completed jobs cannot be edited.',
+    );
+
+    firestore.transactionGet.mockResolvedValueOnce({
+      exists: () => true,
+      data: () => ({
+        status: 'started',
+        isAwf: true,
+        collaborators: [{ uid: 'awf-1', name: 'AWF One', role: 'awf' }],
+        collaboratorUids: ['awf-1'],
+      }),
+    });
+    await expect(editJob(actor, self('admin'), 'job-1', { isAwf: false })).rejects.toThrow(
+      'Remove AWF collaborators before removing the AWF tag.',
+    );
   });
 
   it('promotes an assignment containing AWF Staff', async () => {
@@ -347,7 +370,7 @@ describe('persistent AWF classification writes', () => {
       { uid: 'awf-1', name: 'AWF One', role: 'awf' },
     ]);
 
-    expect(lastWritePayload(firestore.updateDoc)).toMatchObject({
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).toMatchObject({
       isAwf: true,
       assignedToUid: 'staff-1',
       assignedToRole: 'staff',
@@ -360,12 +383,12 @@ describe('persistent AWF classification writes', () => {
       { uid: 'staff-1', name: 'Staff One', role: 'staff' },
     ]);
 
-    expect(lastWritePayload(firestore.updateDoc)).not.toHaveProperty('isAwf');
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).not.toHaveProperty('isAwf');
   });
 });
 
 describe('AWF transactional self-start', () => {
-  it('atomically starts, self-assigns, audits, and promotes an unassigned job', async () => {
+  it('atomically starts, self-assigns, claims unassigned sections, audits, and promotes an unassigned job', async () => {
     firestore.transactionGet.mockResolvedValueOnce({
       exists: () => true,
       data: () => ({
@@ -374,6 +397,7 @@ describe('AWF transactional self-start', () => {
         collaborators: [],
         collaboratorUids: [],
         assignedToUid: '',
+        repairProcesses: [{ name: 'Design', progress: 0 }],
       }),
     });
 
@@ -390,6 +414,7 @@ describe('AWF transactional self-start', () => {
       collaboratorUids: [actor.uid],
       assignedByUid: actor.uid,
       assignedByName: 'Avery Example',
+      repairProcesses: [{ name: 'Design', progress: 0, collaboratorUid: actor.uid }],
     });
   });
 

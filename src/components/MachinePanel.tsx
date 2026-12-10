@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Machine, MaintenanceHistoryRecord, MaintenanceProcedure } from '../types';
 import { formatDate } from '../lib/format';
 import { maintenanceAttribution } from '../lib/maintenanceLog';
@@ -145,9 +145,9 @@ function HistoryTimeline({ history }: { history: MaintenanceHistoryRecord[] }) {
                   )}
                 </div>
                 <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                  {record.procedureTitles.map((title) => (
+                  {record.procedureTitles.map((title, titleIndex) => (
                     <li
-                      key={title}
+                      key={`${title}-${titleIndex}`}
                       className="rounded-sm border border-[var(--rule)] bg-white/60 px-1.5 py-0.5 text-xs text-slate-600 dark:bg-slate-950/30 dark:text-slate-300"
                     >
                       {title}
@@ -227,8 +227,8 @@ function DowntimeHistory({ machine }: { machine: Machine }) {
       </p>
       {breakdowns > 0 && (
         <ol className="divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
-          {row.incidents.map((incident) => (
-            <li key={incident.startedAt.getTime()} className="space-y-0.5 py-2 text-sm">
+          {row.incidents.map((incident, incidentIndex) => (
+            <li key={`${incident.startedAt.getTime()}-${incidentIndex}`} className="space-y-0.5 py-2 text-sm">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="readout text-slate-700 dark:text-slate-200">
                   {formatReportDateTime(incident.startedAt)} →{' '}
@@ -263,6 +263,7 @@ const HISTORY_VIEWS: ReadonlyArray<{ value: HistoryView; label: string }> = [
 /** The History tab: the maintenance log by default, or this month's downtime. */
 function HistoryTab({ machine }: { machine: Machine }) {
   const [view, setView] = useState<HistoryView>('maintenance');
+  const buttonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   return (
     <div className="space-y-5">
       <div
@@ -270,15 +271,34 @@ function HistoryTab({ machine }: { machine: Machine }) {
         aria-label="History to show"
         className="grid grid-cols-2 gap-0 rounded border border-slate-200/70 bg-white/45 p-1 dark:border-slate-800/80 dark:bg-slate-900/55"
       >
-        {HISTORY_VIEWS.map((option) => {
+        {HISTORY_VIEWS.map((option, index) => {
           const active = view === option.value;
+          const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+            let nextIndex: number | null = null;
+            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+              nextIndex = (index + 1) % HISTORY_VIEWS.length;
+            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+              nextIndex = (index - 1 + HISTORY_VIEWS.length) % HISTORY_VIEWS.length;
+            } else if (e.key === 'Home') {
+              nextIndex = 0;
+            } else if (e.key === 'End') {
+              nextIndex = HISTORY_VIEWS.length - 1;
+            }
+            if (nextIndex === null) return;
+            e.preventDefault();
+            setView(HISTORY_VIEWS[nextIndex].value);
+            buttonsRef.current[nextIndex]?.focus();
+          };
           return (
             <button
               key={option.value}
+              ref={(el) => { buttonsRef.current[index] = el; }}
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => setView(option.value)}
+              onKeyDown={onKeyDown}
               className={`rounded-sm px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none ${
                 active
                   ? 'bg-primary text-white shadow-sm hc:outline-2 hc:outline-current'

@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -32,12 +33,25 @@ const kindStyles: Record<ToastKind, string> = {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(0);
+  const timers = useRef<Set<number>>(new Set());
   const { motionReduced } = useAppearance();
+
+  useEffect(() => {
+    const active = timers.current;
+    return () => {
+      for (const timer of active) window.clearTimeout(timer);
+      active.clear();
+    };
+  }, []);
 
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = nextId.current++;
     setItems((prev) => [...prev.slice(-3), { id, kind, message }]);
-    window.setTimeout(() => setItems((prev) => prev.filter((t) => t.id !== id)), 4200);
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      setItems((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+    timers.current.add(timer);
   }, []);
 
   const api = useMemo(() => ({ toast }), [toast]);
@@ -45,15 +59,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div
-        aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-4 z-[70] flex flex-col items-center gap-2 px-4"
-      >
+      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[70] flex flex-col items-center gap-2 px-4">
         <AnimatePresence>
           {items.map((t) => (
             <motion.div
               key={t.id}
-              role="status"
+              role={t.kind === 'error' ? 'alert' : 'status'}
+              aria-live={t.kind === 'error' ? 'assertive' : 'polite'}
               initial={motionReduced ? false : { opacity: 0, y: 16, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={motionReduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.96 }}
@@ -69,7 +81,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastApi {
   return useContext(ToastContext);
 }

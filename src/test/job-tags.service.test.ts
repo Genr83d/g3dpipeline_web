@@ -424,15 +424,15 @@ describe('tags are stored explicitly', () => {
 
   it('lets an edit turn a deduction on or off', async () => {
     await editJob(actor, admin, JOB_ID, { tags: ['pins'] });
-    expect(firestore.updateDoc.mock.calls.at(-1)?.[1]).toMatchObject({ tags: ['pins'] });
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).toMatchObject({ tags: ['pins'] });
 
     await editJob(actor, admin, JOB_ID, { tags: [] });
-    expect(firestore.updateDoc.mock.calls.at(-1)?.[1]).toMatchObject({ tags: [] });
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).toMatchObject({ tags: [] });
   });
 
   it('leaves tags alone when an edit does not mention them', async () => {
     await editJob(actor, admin, JOB_ID, { customer: 'Someone else' });
-    expect(firestore.updateDoc.mock.calls.at(-1)?.[1]).not.toHaveProperty('tags');
+    expect(firestore.transactionUpdate.mock.calls.at(-1)?.[1]).not.toHaveProperty('tags');
   });
 });
 
@@ -539,8 +539,38 @@ describe('restoring a completed job puts its stock back', () => {
 
     await restoreJob(actor, JOB_ID);
 
+    expect(firestore.getDocs).not.toHaveBeenCalled();
     expect(stockWrites()).toEqual({});
     expect(jobPatch()).toMatchObject({ status: 'pending' });
+  });
+
+  it('raises totalQuantity when returning stock would exceed current capacity', async () => {
+    shop({
+      job: completedJob({ name: 'Pin run', tags: ['pins'], quantity: 20 }),
+      materials: [{ name: 'Pin Backs', quantity: 90 }],
+    });
+    // Override the material read so totalQuantity is 100 while quantity is 90;
+    // refunding 20 pins brings stock to 110, so totalQuantity must move up to 110.
+    firestore.transactionGet.mockImplementation(async (ref: unknown) => {
+      const target = ref as { kind?: string; name?: string };
+      if (target?.kind === 'materialRef') {
+        return {
+          exists: () => true,
+          data: () => ({ name: 'Pin Backs', quantity: 90, totalQuantity: 100 }),
+        };
+      }
+      return {
+        exists: () => true,
+        data: () => completedJob({ name: 'Pin run', tags: ['pins'], quantity: 20 }),
+      };
+    });
+
+    await restoreJob(actor, JOB_ID);
+
+    const materialCall = firestore.transactionUpdate.mock.calls.find(
+      ([ref]) => (ref as { kind?: string }).kind === 'materialRef',
+    );
+    expect(materialCall?.[1]).toMatchObject({ quantity: 110, totalQuantity: 110 });
   });
 });
 

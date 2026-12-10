@@ -226,10 +226,63 @@ describe('buildReport', () => {
 describe('formatHours', () => {
   it('shows minutes, hours or days, and a dash for nothing', () => {
     expect(formatHours(null)).toBe('—');
+    expect(formatHours(-2)).toBe('0 min');
     expect(formatHours(0.5)).toBe('30 min');
+    expect(formatHours(0.995)).toBe('1.0 h');
     expect(formatHours(6.5)).toBe('6.5 h');
     expect(formatHours(47.9)).toBe('47.9 h');
+    expect(formatHours(47.96)).toBe('2.0 d');
     expect(formatHours(64.5)).toBe('2.7 d');
+  });
+});
+
+describe('audit regressions', () => {
+  it('treats jobs completed on their due date (including 23:59:59.999 auto-completions and midnight due dates) as on time', () => {
+    const base = fixtureJobs[0];
+    const autoCompletedSameDay = {
+      ...base,
+      id: 'auto-due-day',
+      status: 'completed' as const,
+      dueDate: new Date(2026, 9, 5, 0, 0, 0, 0),
+      completedAt: new Date(2026, 9, 5, 23, 59, 59, 999),
+    };
+    const report = buildReport({
+      jobs: [autoCompletedSameDay],
+      materials: [],
+      machines: [],
+      hazards: [],
+      period: { kind: 'month', year: 2026, month: 10 },
+      now: new Date(2026, 9, 8, 12),
+      generatedBy: 'Tester',
+    });
+    expect(report.kpis.onTimeRate).toBe(1);
+    expect(report.delivery.late).toEqual([]);
+  });
+
+  it('clamps negative repair durations caused by clock skew so MTTR is never negative', () => {
+    const skewedMachine = {
+      ...fixtureMachines[0],
+      downtimeHistory: [
+        {
+          downSince: new Date(2026, 9, 5, 10, 0, 0),
+          repairedAt: new Date(2026, 9, 5, 9, 55, 0),
+          reason: 'Clock skew test',
+          reportedByName: 'Alex',
+          repairedByName: 'Sam',
+          assignedToName: '',
+        },
+      ],
+    };
+    const report = buildReport({
+      jobs: [],
+      materials: [],
+      machines: [skewedMachine],
+      hazards: [],
+      period: { kind: 'month', year: 2026, month: 10 },
+      now: new Date(2026, 9, 8, 12),
+      generatedBy: 'Tester',
+    });
+    expect(report.downtime.meanRepairHours).toBe(0);
   });
 });
 

@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { useAuth } from '../../context/AuthProvider';
 import { useUsers } from '../../hooks/useUsers';
 import { setUserStatus } from '../../services/userService';
 import { useToast } from '../../components/Toast';
+import { Modal } from '../../components/Modal';
 import { TableRowSkeleton } from '../../components/Skeleton';
 import { errorMessage } from '../../lib/format';
 import { SettingsShell } from './SettingsShell';
@@ -22,38 +24,83 @@ export default function UserManagement() {
     profile ? roleScopeKey(profile.uid, profile.role) : '',
   );
   const { toast } = useToast();
+  const [busyUids, setBusyUids] = useState<Set<string>>(() => new Set());
+  const [confirming, setConfirming] = useState<{
+    user: AppUser;
+    status: 'disabled' | 'removed';
+    verb: string;
+    label: string;
+  } | null>(null);
 
   async function change(user: AppUser, status: UserStatus, verb: string) {
+    if (busyUids.has(user.uid)) return;
+    setBusyUids((prev) => new Set(prev).add(user.uid));
     try {
       await setUserStatus(user.uid, status);
       toast(`${user.name || user.email} ${verb}.`, 'success');
     } catch (err) {
       toast(errorMessage(err), 'error');
+    } finally {
+      setBusyUids((prev) => {
+        const next = new Set(prev);
+        next.delete(user.uid);
+        return next;
+      });
     }
   }
 
   function actionsFor(user: AppUser) {
     // Rules: admins can't edit other admins or themselves.
     if (user.role === 'admin' || user.uid === authUser?.uid) return null;
+    const busy = busyUids.has(user.uid);
+    const label = user.name || user.email;
     return (
       <div className="flex flex-wrap justify-end gap-2">
         {user.status === 'pending' && (
-          <button className="btn-secondary px-3 py-1.5 text-xs" onClick={() => void change(user, 'active', 'approved')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Approve ${label}`}
+            className="btn-secondary px-3 py-1.5 text-xs"
+            onClick={() => void change(user, 'active', 'approved')}
+          >
             Approve
           </button>
         )}
         {(user.status === 'disabled' || user.status === 'removed') && (
-          <button className="btn-secondary px-3 py-1.5 text-xs" onClick={() => void change(user, 'active', 'restored')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Restore ${label}`}
+            className="btn-secondary px-3 py-1.5 text-xs"
+            onClick={() => void change(user, 'active', 'restored')}
+          >
             Restore
           </button>
         )}
         {user.status === 'active' && (
-          <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => void change(user, 'disabled', 'disabled')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Disable ${label}`}
+            className="btn-ghost px-3 py-1.5 text-xs"
+            onClick={() =>
+              setConfirming({ user, status: 'disabled', verb: 'disabled', label: 'Disable' })
+            }
+          >
             Disable
           </button>
         )}
         {user.status !== 'removed' && (
-          <button className="btn-danger px-3 py-1.5 text-xs" onClick={() => void change(user, 'removed', 'removed')}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Remove ${label}`}
+            className="btn-danger px-3 py-1.5 text-xs"
+            onClick={() =>
+              setConfirming({ user, status: 'removed', verb: 'removed', label: 'Remove' })
+            }
+          >
             Remove
           </button>
         )}
@@ -102,6 +149,46 @@ export default function UserManagement() {
       <p className="text-sm text-slate-500 dark:text-slate-400">
         Roles can only be changed in the Firebase Console; the app never writes roles.
       </p>
+      <Modal
+        open={confirming !== null}
+        title={confirming ? `${confirming.label} account?` : ''}
+        onClose={() => {
+          if (confirming && busyUids.has(confirming.user.uid)) return;
+          setConfirming(null);
+        }}
+      >
+        {confirming && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              {confirming.status === 'removed'
+                ? `Remove ${confirming.user.name || confirming.user.email} from GENR8 Pipeline? Their access will be revoked immediately until restored by an admin.`
+                : `Disable ${confirming.user.name || confirming.user.email}? They will lose access until restored by an admin.`}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busyUids.has(confirming.user.uid)}
+                onClick={() => setConfirming(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={confirming.status === 'removed' ? 'btn-danger' : 'btn-primary'}
+                disabled={busyUids.has(confirming.user.uid)}
+                onClick={async () => {
+                  const target = confirming;
+                  await change(target.user, target.status, target.verb);
+                  setConfirming(null);
+                }}
+              >
+                {confirming.label}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </SettingsShell>
     </div>
   );

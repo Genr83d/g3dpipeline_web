@@ -46,18 +46,28 @@ export default function Jobs() {
   const [sort, setSort] = useState<SortKey>('due-asc');
   const [categoryFilter, setCategoryFilter] = useState<JobCategoryFilter>('all');
   const [adding, setAdding] = useState(false);
-  /** The job panel: one job, open on one tab. Replaces the separate edit,
-   *  team, units and section dialogs. */
-  const [panel, setPanel] = useState<JobPanelState | null>(null);
-  const [deleting, setDeleting] = useState<Job | null>(null);
-  const [starting, setStarting] = useState<Job | null>(null);
-  const [completing, setCompleting] = useState<Job | null>(null);
-  const openPanel = (tab: JobPanelTab) => (job: Job) => setPanel({ job, tab });
+  const [addBusy, setAddBusy] = useState(false);
+  /** The job panel: one job ID, open on one tab. Resolving against the live
+   *  jobs array keeps the panel current as snapshots arrive and closes cleanly
+   *  if the job is completed or removed elsewhere. */
+  const [panelTarget, setPanelTarget] = useState<{ jobId: string; tab: JobPanelTab } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [startingId, setStartingId] = useState<string | null>(null);
+  const [completingId, setCompletingId] = useState<string | null>(null);
+  const openPanel = (tab: JobPanelTab) => (job: Job) => setPanelTarget({ jobId: job.id, tab });
 
   const activeJobs = useMemo(
     () => jobs.filter((job) => job.status !== 'completed'),
     [jobs],
   );
+  const panel: JobPanelState | null = useMemo(() => {
+    if (!panelTarget) return null;
+    const live = activeJobs.find((j) => j.id === panelTarget.jobId);
+    return live ? { job: live, tab: panelTarget.tab } : null;
+  }, [activeJobs, panelTarget]);
+  const deleting = deletingId ? (jobs.find((j) => j.id === deletingId) ?? null) : null;
+  const starting = startingId ? (activeJobs.find((j) => j.id === startingId) ?? null) : null;
+  const completing = completingId ? (activeJobs.find((j) => j.id === completingId) ?? null) : null;
   const pipeline = useMemo(() => {
     const sorted = filterJobsByCategory(activeJobs, categoryFilter);
     switch (sort) {
@@ -78,25 +88,18 @@ export default function Jobs() {
     [pipeline],
   );
 
-  async function run(action: () => Promise<void>, success: string): Promise<boolean> {
-    try {
-      await action();
-      toast(success, 'success');
-      return true;
-    } catch (err) {
-      toast(errorMessage(err), 'error');
-      return false;
-    }
-  }
-
   if (!actor || !assigner) return null;
 
-  async function handleAdd(values: JobFormValues) {
-    const saved = await run(
-      () => jobService.addJob(actor!, assigner!, values),
-      'Job added to the pipeline.',
-    );
-    if (saved) setAdding(false);
+  async function handleAdd(values: JobFormValues): Promise<void | string> {
+    try {
+      await jobService.addJob(actor!, assigner!, values);
+    } catch (err) {
+      const message = errorMessage(err);
+      toast(message, 'error');
+      return message;
+    }
+    toast('Job added to the pipeline.', 'success');
+    setAdding(false);
   }
 
   async function handleSaveDetails(job: Job, values: JobFormValues): Promise<void | string> {
@@ -108,7 +111,7 @@ export default function Jobs() {
       return message;
     }
     toast('Job updated.', 'success');
-    setPanel(null);
+    setPanelTarget(null);
   }
 
   async function handleSaveCollaborators(
@@ -120,13 +123,13 @@ export default function Jobs() {
     const [primary] = collaborators;
     const suffix = collaborators.length > 1 ? ` + ${collaborators.length - 1}` : '';
     toast(`“${job.name}” collaborators updated: ${primary.name}${suffix}.`, 'success');
-    setPanel(null);
+    setPanelTarget(null);
   }
 
   async function handleClearCollaborators(job: Job) {
     await jobService.unassignJob(actor!, job.id, job.repairProcesses);
     toast(`“${job.name}” is unassigned.`, 'success');
-    setPanel(null);
+    setPanelTarget(null);
   }
 
   async function handleUpdateProgress(job: Job, completedQuantity: number) {
@@ -136,7 +139,7 @@ export default function Jobs() {
       currentUser: { ...actor!, role: assigner!.role },
     });
     toast(`Progress updated to ${completedQuantity}/${job.quantity} units.`, 'success');
-    setPanel(null);
+    setPanelTarget(null);
   }
 
   async function handleUpdateSectionProgress(job: Job, sections: JobSection[]) {
@@ -146,7 +149,7 @@ export default function Jobs() {
       currentUser: { ...actor!, role: assigner!.role },
     });
     toast(`Section progress updated to ${overallSectionProgress(sections)}% overall.`, 'success');
-    setPanel(null);
+    setPanelTarget(null);
   }
 
   return (
@@ -157,39 +160,41 @@ export default function Jobs() {
         subtitle={loading ? 'Loading shared jobs...' : `${pipeline.length} active job${pipeline.length === 1 ? '' : 's'} in the pipeline`}
         actions={
           <>
-          <div className="relative w-full sm:w-auto" data-tour="job-filters">
-            <IconFilter
-              className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 transition-colors ${
-                categoryFilter === 'all'
-                  ? 'text-slate-400'
-                  : 'text-primary dark:text-indigo-300'
-              }`}
-            />
-            <label htmlFor="job-category-filter" className="sr-only">Filter by job type</label>
-            <select
-              id="job-category-filter"
-              aria-label="Filter by job type"
-              className={`field w-full py-2 pl-9 sm:w-auto ${
-                categoryFilter === 'all'
-                  ? ''
-                  : 'border-primary/45 text-primary dark:border-indigo-400/45 dark:text-indigo-200'
-              }`}
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as JobCategoryFilter)}
-            >
-              <option value="all">All Types</option>
-              {JOB_CATEGORY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-tour="job-filters">
+            <div className="relative w-full sm:w-auto">
+              <IconFilter
+                className={`pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 transition-colors ${
+                  categoryFilter === 'all'
+                    ? 'text-slate-400'
+                    : 'text-primary dark:text-indigo-300'
+                }`}
+              />
+              <label htmlFor="job-category-filter" className="sr-only">Filter by job type</label>
+              <select
+                id="job-category-filter"
+                aria-label="Filter by job type"
+                className={`field w-full py-2 pl-9 sm:w-auto ${
+                  categoryFilter === 'all'
+                    ? ''
+                    : 'border-primary/45 text-primary dark:border-indigo-400/45 dark:text-indigo-200'
+                }`}
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as JobCategoryFilter)}
+              >
+                <option value="all">All Types</option>
+                {JOB_CATEGORY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <label htmlFor="sort" className="sr-only">Sort jobs</label>
+            <select id="sort" className="field w-full py-2 sm:w-auto" value={sort}
+              onChange={(e) => setSort(e.target.value as SortKey)}>
+              {sortOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
           </div>
-          <label htmlFor="sort" className="sr-only">Sort jobs</label>
-          <select id="sort" className="field w-full py-2 sm:w-auto" value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}>
-            {sortOptions.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
           <button className="btn-primary" onClick={() => setAdding(true)} data-tour="add-job">
             <IconPlus className="h-4 w-4" /> Add job
           </button>
@@ -272,16 +277,16 @@ export default function Jobs() {
             ))}
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-tour="job-cards">
             <AnimatePresence mode="popLayout">
               {pipeline.map((job) => (
                 <JobCard
                   key={job.id}
                   job={job}
-                  onStart={setStarting}
-                  onComplete={setCompleting}
+                  onStart={(j) => setStartingId(j.id)}
+                  onComplete={(j) => setCompletingId(j.id)}
                   onEdit={openPanel('details')}
-                  onDelete={isAdmin ? setDeleting : undefined}
+                  onDelete={isAdmin ? (j) => setDeletingId(j.id) : undefined}
                   onAssign={isManagerOrAdmin ? openPanel('team') : undefined}
                   onUpdateProgress={openPanel('units')}
                   onUpdateSectionProgress={openPanel('sections')}
@@ -295,8 +300,8 @@ export default function Jobs() {
 
       <JobPanel
         state={panel}
-        onTabChange={(tab) => setPanel((current) => (current ? { ...current, tab } : current))}
-        onClose={() => setPanel(null)}
+        onTabChange={(tab) => setPanelTarget((current) => (current ? { ...current, tab } : current))}
+        onClose={() => setPanelTarget(null)}
         onSaveDetails={handleSaveDetails}
         onSaveUnits={handleUpdateProgress}
         onSaveSections={handleUpdateSectionProgress}
@@ -304,8 +309,13 @@ export default function Jobs() {
         onClearTeam={handleClearCollaborators}
       />
 
-      <Modal open={adding} title="Add job" size="lg" onClose={() => setAdding(false)}>
-        <JobForm submitLabel="Add job" onSubmit={handleAdd} onCancel={() => setAdding(false)} />
+      <Modal open={adding} title="Add job" size="lg" onClose={() => !addBusy && setAdding(false)}>
+        <JobForm
+          submitLabel="Add job"
+          onSubmit={handleAdd}
+          onCancel={() => !addBusy && setAdding(false)}
+          onActivity={(a) => setAddBusy(a.busy)}
+        />
       </Modal>
 
       <JobConfirmDialog
@@ -314,11 +324,11 @@ export default function Jobs() {
         confirmLabel="Start Job"
         busyLabel="Updating…"
         warning={JOB_DOWNSTREAM_WARNING}
-        onCancel={() => setStarting(null)}
+        onCancel={() => setStartingId(null)}
         onConfirm={async () => {
           await jobService.startJob(actor!, assigner!, starting!.id);
           toast(`You started “${starting!.name}”.`, 'success');
-          setStarting(null);
+          setStartingId(null);
         }}
       >
         {starting && (
@@ -337,11 +347,11 @@ export default function Jobs() {
         busyLabel="Updating…"
         destructive
         warning={JOB_DOWNSTREAM_WARNING}
-        onCancel={() => setCompleting(null)}
+        onCancel={() => setCompletingId(null)}
         onConfirm={async () => {
           await jobService.completeJob(actor!, assigner!, completing!.id);
           toast(`“${completing!.name}” completed. Nice.`, 'success');
-          setCompleting(null);
+          setCompletingId(null);
         }}
       >
         {completing && (
@@ -361,11 +371,11 @@ export default function Jobs() {
         busyLabel="Deleting…"
         destructive
         warning={JOB_DELETE_WARNING}
-        onCancel={() => setDeleting(null)}
+        onCancel={() => setDeletingId(null)}
         onConfirm={async () => {
           await jobService.deleteJob(deleting!.id);
           toast(`“${deleting!.name}” deleted.`, 'success');
-          setDeleting(null);
+          setDeletingId(null);
         }}
       >
         {deleting && <JobConfirmSummary jobName={deleting.name} jobRef={deleting.orderNumber} />}

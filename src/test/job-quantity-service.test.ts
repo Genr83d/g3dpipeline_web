@@ -187,9 +187,9 @@ describe('service-layer quantity enforcement', () => {
   it('lets legacy over-limit records take non-quantity updates unchanged', async () => {
     // A legacy record with quantity 5000 gets a name-only edit: no quantity
     // validation runs and the stored quantity is untouched.
+    jobDoc({ status: 'pending', category: 'manufacturing', quantity: 5000 });
     await editJob(actor, self(), 'legacy-job', { name: 'Renamed job' });
-    expect(firestore.runTransaction).not.toHaveBeenCalled();
-    const patch = firestore.updateDoc.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    const patch = lastTransactionPatch();
     expect(patch.name).toBe('Renamed job');
     expect(patch).not.toHaveProperty('quantity');
   });

@@ -40,12 +40,25 @@ export function canUpdateJobProgress(job: JobPermissionTarget, user: JobPermissi
  *  who own at least one section on this job. A collaborator with no section of
  *  their own has nothing to edit, so the control stays hidden. */
 export function canUpdateSectionProgress(
-  job: { status: JobStatus; sections: readonly JobSection[] },
+  job: {
+    status: JobStatus;
+    sections: readonly JobSection[];
+    collaboratorUids?: readonly string[];
+    assignedToUid?: string;
+  },
   user: JobPermissionUser,
 ): boolean {
   if (job.status !== 'pending' && job.status !== 'started') return false;
   if (job.sections.length === 0) return false;
   if (isManagerOrAdminRole(user.role)) return true;
+  if (job.collaboratorUids || job.assignedToUid) {
+    const collaborators = collaboratorUids({
+      status: job.status,
+      collaboratorUids: job.collaboratorUids ?? [],
+      assignedToUid: job.assignedToUid,
+    });
+    if (!collaborators.has(user.uid)) return false;
+  }
   return job.sections.some((section) => section.collaboratorUid === user.uid);
 }
 

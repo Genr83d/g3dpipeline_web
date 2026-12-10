@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { toDate, type Material } from '../types';
+import { actorDisplayName } from '../lib/userName';
 import type { Actor } from './jobService';
 
 export const inventoryCol = collection(db, 'inventory');
@@ -61,14 +62,33 @@ export interface MaterialInput {
   totalQuantity: number;
 }
 
-function materialActorName(actor: Actor): string {
-  return actor.displayName?.trim() || actor.firstName || actor.email || 'User';
+function normalizeMaterialInput(input: MaterialInput): MaterialInput {
+  const name = input.name.trim();
+  const unit = input.unit.trim();
+  if (!name) throw new Error('Material name is required.');
+  if (!unit) throw new Error('Unit is required.');
+  if (!Number.isFinite(input.quantity) || input.quantity < 0) {
+    throw new Error('Current stock must be 0 or greater.');
+  }
+  if (!Number.isFinite(input.totalQuantity) || input.totalQuantity <= 0) {
+    throw new Error('Full stock quantity must be greater than 0.');
+  }
+  if (input.quantity > input.totalQuantity) {
+    throw new Error('Current stock cannot exceed full stock quantity.');
+  }
+  return {
+    name,
+    unit,
+    quantity: input.quantity,
+    totalQuantity: input.totalQuantity,
+  };
 }
 
 export async function addMaterial(actor: Actor, input: MaterialInput): Promise<void> {
-  const byName = materialActorName(actor);
+  const normalized = normalizeMaterialInput(input);
+  const byName = actorDisplayName(actor);
   await addDoc(inventoryCol, {
-    ...input,
+    ...normalized,
     createdAt: serverTimestamp(),
     createdByUid: actor.uid,
     createdByName: byName,
@@ -79,9 +99,10 @@ export async function addMaterial(actor: Actor, input: MaterialInput): Promise<v
 }
 
 export async function editMaterial(actor: Actor, id: string, input: MaterialInput): Promise<void> {
-  const byName = materialActorName(actor);
+  const normalized = normalizeMaterialInput(input);
+  const byName = actorDisplayName(actor);
   await updateDoc(doc(db, 'inventory', id), {
-    ...input,
+    ...normalized,
     updatedAt: serverTimestamp(),
     updatedByUid: actor.uid,
     updatedByName: byName,

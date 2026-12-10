@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../../context/AuthProvider';
 import { updateProfile } from '../../services/userService';
 import { useToast } from '../../components/Toast';
@@ -6,12 +6,12 @@ import { errorMessage } from '../../lib/format';
 import { SettingsShell } from './SettingsShell';
 
 const fields = [
-  { key: 'firstName', label: 'First name', autoComplete: 'given-name' },
-  { key: 'lastName', label: 'Last name', autoComplete: 'family-name' },
-  { key: 'fullName', label: 'Full name', autoComplete: 'name' },
-  { key: 'phoneNumber', label: 'Phone number', autoComplete: 'tel' },
-  { key: 'jobTitle', label: 'Job title', autoComplete: 'organization-title' },
-  { key: 'department', label: 'Department', autoComplete: 'off' },
+  { key: 'firstName', label: 'First name', autoComplete: 'given-name', type: 'text' },
+  { key: 'lastName', label: 'Last name', autoComplete: 'family-name', type: 'text' },
+  { key: 'fullName', label: 'Full name', autoComplete: 'name', type: 'text' },
+  { key: 'phoneNumber', label: 'Phone number', autoComplete: 'tel', type: 'tel' },
+  { key: 'jobTitle', label: 'Job title', autoComplete: 'organization-title', type: 'text' },
+  { key: 'department', label: 'Department', autoComplete: 'off', type: 'text' },
 ] as const;
 
 type Key = (typeof fields)[number]['key'];
@@ -22,17 +22,26 @@ export default function PersonalInfo() {
   const [values, setValues] = useState<Record<Key, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.key, profile?.[f.key] ?? ''])) as Record<Key, string>,
   );
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!profile || dirty) return;
+    setValues(
+      Object.fromEntries(fields.map((f) => [f.key, profile[f.key] ?? ''])) as Record<Key, string>,
+    );
+  }, [profile, dirty]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!authUser) return;
+    if (!authUser || busy) return;
     setBusy(true);
     try {
       await updateProfile(
         authUser.uid,
         Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()])),
       );
+      setDirty(false);
       toast('Personal information saved.', 'success');
     } catch (err) {
       toast(errorMessage(err), 'error');
@@ -50,10 +59,16 @@ export default function PersonalInfo() {
               <label htmlFor={f.key} className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">{f.label}</label>
               <input
                 id={f.key}
+                type={f.type}
+                maxLength={120}
+                disabled={busy}
                 className="field"
                 autoComplete={f.autoComplete}
                 value={values[f.key]}
-                onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                onChange={(e) => {
+                  setDirty(true);
+                  setValues((prev) => ({ ...prev, [f.key]: e.target.value }));
+                }}
               />
             </div>
           ))}

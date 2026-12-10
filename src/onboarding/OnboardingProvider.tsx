@@ -44,7 +44,19 @@ function progressKey(uid: string, role: string, tutorialId: TutorialId): string 
 function readProgress(key: string): SavedProgress | null {
   try {
     const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) as SavedProgress : null;
+    if (!value) return null;
+    const parsed = JSON.parse(value) as Partial<SavedProgress> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      typeof parsed.step !== 'number' ||
+      !Number.isInteger(parsed.step) ||
+      parsed.step < 0 ||
+      typeof parsed.complete !== 'boolean'
+    ) {
+      return null;
+    }
+    return { step: parsed.step, complete: parsed.complete };
   } catch {
     return null;
   }
@@ -113,7 +125,8 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const [activeId, setActiveId] = useState<TutorialId | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [view, setView] = useState<StepView>(EMPTY_VIEW);
-  const autoChecked = useRef(false);
+  const autoCheckedKey = useRef<string | null>(null);
+  const autoStartTimer = useRef<number | null>(null);
   const activeTutorial = tutorials.find((tutorial) => tutorial.id === activeId) ?? null;
   const activeStep = activeTutorial?.steps[stepIndex] ?? null;
 
@@ -125,25 +138,45 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const startTutorial = useCallback((id: TutorialId = 'application') => {
     const tutorial = tutorials.find((item) => item.id === id);
     if (!tutorial) return;
+    if (autoStartTimer.current !== null) {
+      window.clearTimeout(autoStartTimer.current);
+      autoStartTimer.current = null;
+    }
+    if (profile) {
+      autoCheckedKey.current = `${profile.uid}:${profile.role}`;
+    }
     setActiveId(id);
     setStepIndex(0);
     save(id, 0, false);
-  }, [save, tutorials]);
+  }, [profile, save, tutorials]);
+
+  const profileUid = profile?.uid ?? null;
+  const profileRole = profile?.role ?? null;
 
   useEffect(() => {
-    if (!profile || autoChecked.current) return;
-    autoChecked.current = true;
-    const key = progressKey(profile.uid, profile.role, 'application');
+    if (!profileUid || !profileRole) return;
+    const identity = `${profileUid}:${profileRole}`;
+    if (autoCheckedKey.current === identity) return;
+    const key = progressKey(profileUid, profileRole, 'application');
     const progress = readProgress(key);
-    if (progress?.complete) return;
+    if (progress?.complete) {
+      autoCheckedKey.current = identity;
+      return;
+    }
     const application = tutorials.find((item) => item.id === 'application');
     const resumeAt = Math.min(progress?.step ?? 0, (application?.steps.length ?? 1) - 1);
     const timer = window.setTimeout(() => {
+      autoStartTimer.current = null;
+      autoCheckedKey.current = identity;
       setActiveId('application');
       setStepIndex(Math.max(0, resumeAt));
     }, 650);
-    return () => window.clearTimeout(timer);
-  }, [profile, tutorials]);
+    autoStartTimer.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (autoStartTimer.current === timer) autoStartTimer.current = null;
+    };
+  }, [profileUid, profileRole, tutorials]);
 
   useEffect(() => {
     if (!activeStep?.route || sameRoute(location.pathname, activeStep.route)) return;
@@ -177,12 +210,17 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     let missingFor = 0;
     let moved = false;
 
-    const look = () => {
+    const look = (countMissing: boolean) => {
       if (moved) return;
 
       if (within) {
-        // Two looks in a row, so a form mid-animation is not taken as closed.
-        missingFor = findVisible(within.selector) ? 0 : missingFor + 1;
+        // Two timed polls in a row, so a form mid-animation (or scroll burst)
+        // is not taken as closed.
+        if (findVisible(within.selector)) {
+          missingFor = 0;
+        } else if (countMissing) {
+          missingFor += 1;
+        }
         if (missingFor >= 2) {
           moved = true;
           goTo(
@@ -238,17 +276,27 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       );
     };
 
+    let rafId: number | null = null;
+    const onViewportChange = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        look(false);
+      });
+    };
+
     setView(EMPTY_VIEW);
-    const first = window.setTimeout(look, 80);
-    const timer = window.setInterval(look, TOUR_POLL_MS);
-    window.addEventListener('resize', look);
-    window.addEventListener('scroll', look, true);
+    const first = window.setTimeout(() => look(true), 80);
+    const timer = window.setInterval(() => look(true), TOUR_POLL_MS);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
     return () => {
       moved = true;
       window.clearTimeout(first);
       window.clearInterval(timer);
-      window.removeEventListener('resize', look);
-      window.removeEventListener('scroll', look, true);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
     };
   }, [activeStep, activeTutorial, goTo, location.pathname, stepIndex]);
 
@@ -370,18 +418,27 @@ function Walkthrough({
   const last = stepIndex === tutorial.steps.length - 1;
   const tooltipRef = useRef<HTMLElement>(null);
   const [size, setSize] = useState<Size>({ width: 360, height: 260 });
+  const [viewport, setViewport] = useState<Size>(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useLayoutEffect(() => {
     const element = tooltipRef.current;
     if (!element) return;
     const measured = { width: element.offsetWidth, height: element.offsetHeight };
-    if (measured.width !== size.width || measured.height !== size.height) setSize(measured);
-  });
+    setSize((prev) =>
+      prev.width === measured.width && prev.height === measured.height ? prev : measured,
+    );
+  }, [tutorial.id, stepIndex, waitingHint, targetRect, viewport.width, viewport.height]);
 
-  const position = placeTooltip(targetRect, size, {
-    width: window.innerWidth,
-    height: window.innerHeight,
-  });
+  const position = placeTooltip(targetRect, size, viewport);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[60]" aria-live="polite">
@@ -459,7 +516,6 @@ function Walkthrough({
   );
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function useOnboarding(): OnboardingValue {
   const value = useContext(OnboardingContext);
   if (!value) throw new Error('useOnboarding must be used inside OnboardingProvider');

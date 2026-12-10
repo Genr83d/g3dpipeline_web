@@ -30,7 +30,23 @@ const defaults: Appearance = {
 function load(): Appearance {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? { ...defaults, ...JSON.parse(raw) } : defaults;
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof Appearance, unknown>>;
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      theme:
+        parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system'
+          ? parsed.theme
+          : defaults.theme,
+      highContrast:
+        typeof parsed.highContrast === 'boolean' ? parsed.highContrast : defaults.highContrast,
+      reduceMotion:
+        typeof parsed.reduceMotion === 'boolean' ? parsed.reduceMotion : defaults.reduceMotion,
+      textSize:
+        parsed.textSize === 'small' || parsed.textSize === 'medium' || parsed.textSize === 'large'
+          ? parsed.textSize
+          : defaults.textSize,
+    };
   } catch {
     return defaults;
   }
@@ -69,15 +85,20 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const motionReduced = appearance.reduceMotion || systemReduced;
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(appearance));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(appearance));
+    } catch {
+      // Ignore storage quota or private-browsing failures.
+    }
   }, [appearance]);
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', isDark);
     root.classList.toggle('hc', appearance.highContrast);
+    root.classList.toggle('reduce-motion', motionReduced);
     root.dataset.textSize = appearance.textSize;
-  }, [isDark, appearance.highContrast, appearance.textSize]);
+  }, [isDark, appearance.highContrast, appearance.textSize, motionReduced]);
 
   const value = useMemo<AppearanceState>(
     () => ({
@@ -92,7 +113,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function useAppearance(): AppearanceState {
   return useContext(AppearanceContext);
 }

@@ -46,9 +46,9 @@ import {
   resolveHazard,
   startHazard,
   updateHazardDetails,
-  userDisplayName,
   type HazardActor,
 } from '../services/hazardService';
+import { userDisplayName } from '../lib/userName';
 import type { AppUser, Hazard, HazardStatus } from '../types';
 
 const statusTone: Readonly<Record<HazardStatus, SignalTone>> = {
@@ -322,11 +322,17 @@ export default function Hazards() {
   const { toast } = useToast();
   const [filter, setFilter] = useState<Filter>('active');
   const [reporting, setReporting] = useState(false);
-  const [editing, setEditing] = useState<Hazard | null>(null);
-  const [assigning, setAssigning] = useState<Hazard | null>(null);
-  const [resolving, setResolving] = useState<Hazard | null>(null);
-  const [deleting, setDeleting] = useState<Hazard | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [assigningId, setAssigningId] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const liveHazard = (id: string | null) => (id ? (hazards.find((h) => h.id === id) ?? null) : null);
+  const editing = liveHazard(editingId);
+  const assigning = liveHazard(assigningId);
+  const resolving = liveHazard(resolvingId);
+  const deleting = liveHazard(deletingId);
 
   const sorted = useMemo(() => [...hazards].sort(compareHazards), [hazards]);
   const active = sorted.filter((hazard) => hazard.status !== 'resolved');
@@ -361,7 +367,7 @@ export default function Hazards() {
   async function handleEdit(values: HazardInput) {
     if (!editing) return;
     const saved = await run(editing.id, () => updateHazardDetails(viewer, editing, values), 'Report updated.');
-    if (saved) setEditing(null);
+    if (saved) setEditingId(null);
   }
 
   const reportButton = (
@@ -474,12 +480,12 @@ export default function Hazards() {
                   hazard={hazard}
                   viewer={viewer}
                   busy={busyId === hazard.id}
-                  onEdit={setEditing}
-                  onAssign={setAssigning}
+                  onEdit={(h) => setEditingId(h.id)}
+                  onAssign={(h) => setAssigningId(h.id)}
                   onStart={(h) => void run(h.id, () => startHazard(viewer, h), 'Marked in progress.')}
-                  onResolve={setResolving}
+                  onResolve={(h) => setResolvingId(h.id)}
                   onReopen={(h) => void run(h.id, () => reopenHazard(viewer, h), 'Hazard reopened.')}
-                  onDelete={setDeleting}
+                  onDelete={(h) => setDeletingId(h.id)}
                 />
               ))}
             </div>
@@ -491,18 +497,29 @@ export default function Hazards() {
         <IconPlus className="h-4 w-4" /> Report hazard
       </FloatingAddButton>
 
-      <Modal open={reporting} title="Report a hazard" onClose={() => setReporting(false)}>
-        <HazardForm onSubmit={handleReport} onCancel={() => setReporting(false)} />
+      <Modal open={reporting} title="Report a hazard" onClose={() => busyId !== 'new' && setReporting(false)}>
+        <HazardForm onSubmit={handleReport} onCancel={() => busyId !== 'new' && setReporting(false)} />
       </Modal>
 
-      <Modal open={editing !== null} title="Edit hazard report" onClose={() => setEditing(null)}>
-        {editing && <HazardForm initial={editing} onSubmit={handleEdit} onCancel={() => setEditing(null)} />}
+      <Modal
+        open={editing !== null}
+        title="Edit hazard report"
+        onClose={() => (!editing || busyId !== editing.id) && setEditingId(null)}
+      >
+        {editing && (
+          <HazardForm
+            key={editing.id}
+            initial={editing}
+            onSubmit={handleEdit}
+            onCancel={() => (!editing || busyId !== editing.id) && setEditingId(null)}
+          />
+        )}
       </Modal>
 
       <AssignHazardModal
         hazard={assigning}
         busy={assigning !== null && busyId === assigning.id}
-        onClose={() => setAssigning(null)}
+        onClose={() => setAssigningId(null)}
         onAssign={async (assignee) => {
           if (!assigning) return;
           const target = assigning;
@@ -511,23 +528,27 @@ export default function Hazards() {
             () => assignHazard(viewer, target, assignee),
             assignee ? `Assigned to ${userDisplayName(assignee)}.` : 'Assignment cleared.',
           );
-          if (saved) setAssigning(null);
+          if (saved) setAssigningId(null);
         }}
       />
 
       <ResolveHazardModal
         hazard={resolving}
         busy={resolving !== null && busyId === resolving.id}
-        onClose={() => setResolving(null)}
+        onClose={() => (!resolving || busyId !== resolving.id) && setResolvingId(null)}
         onResolve={async (note) => {
           if (!resolving) return;
           const target = resolving;
           const saved = await run(target.id, () => resolveHazard(viewer, target, note), 'Hazard resolved.');
-          if (saved) setResolving(null);
+          if (saved) setResolvingId(null);
         }}
       />
 
-      <Modal open={deleting !== null} title="Delete hazard report?" onClose={() => setDeleting(null)}>
+      <Modal
+        open={deleting !== null}
+        title="Delete hazard report?"
+        onClose={() => (!deleting || busyId !== deleting.id) && setDeletingId(null)}
+      >
         {deleting && (
           <div className="space-y-4">
             <p className="text-sm">
@@ -535,16 +556,22 @@ export default function Hazards() {
               been made safe.
             </p>
             <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setDeleting(null)}>
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={busyId === deleting.id}
+                onClick={() => setDeletingId(null)}
+              >
                 Cancel
               </button>
               <button
+                type="button"
                 className="btn-danger"
                 disabled={busyId === deleting.id}
                 onClick={async () => {
                   const target = deleting;
                   const removed = await run(target.id, () => deleteHazard(viewer, target), 'Hazard report deleted.');
-                  if (removed) setDeleting(null);
+                  if (removed) setDeletingId(null);
                 }}
               >
                 Delete

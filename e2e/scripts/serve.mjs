@@ -31,12 +31,18 @@ const TYPES = new Map([
   ['.webmanifest', 'application/manifest+json'],
   ['.woff', 'font/woff'],
   ['.woff2', 'font/woff2'],
+  ['.ttf', 'font/ttf'],
   ['.txt', 'text/plain; charset=utf-8'],
 ]);
 
 /** Resolves a URL path inside ROOT, refusing anything that escapes it. */
 function resolveWithinRoot(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0]);
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split('?')[0]);
+  } catch {
+    return null;
+  }
   const candidate = resolve(join(ROOT, normalize(decoded)));
   return candidate === ROOT || candidate.startsWith(ROOT + '/') ? candidate : null;
 }

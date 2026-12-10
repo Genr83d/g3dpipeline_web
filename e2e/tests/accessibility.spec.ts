@@ -125,7 +125,8 @@ test('a modal is announced as a dialog, traps nothing it should not, and closes 
   await page.getByRole('button', { name: 'Add job', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
-  await expect(dialog).toHaveAttribute('aria-labelledby', 'modal-title');
+  await expect(dialog).toHaveAccessibleName('Add job');
+  expect(await dialog.getAttribute('aria-labelledby')).toBeTruthy();
   await expect(page.getByRole('heading', { name: 'Add job' })).toBeVisible();
 
   await page.keyboard.press('Escape');

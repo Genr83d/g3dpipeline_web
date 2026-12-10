@@ -66,7 +66,6 @@
   --surface-border: rgba(71, 85, 105, 0.3);
   --surface-shadow: 0 1px 0 rgba(13, 23, 38, 0.04), 0 12px 28px -14px rgba(13, 23, 38, 0.22);
   --field-bg: rgba(255, 255, 255, 0.92);
-  --focus-ring: rgba(36, 84, 216, 0.22);
   /* Registration ticks on drafting frames, and the dimension-line hairline. */
   --tick: rgba(36, 84, 216, 0.7);
   --rule: rgba(71, 85, 105, 0.32);
@@ -81,7 +80,6 @@
   --surface-border: rgba(148, 163, 184, 0.2);
   --surface-shadow: 0 1px 0 rgba(0, 0, 0, 0.3), 0 14px 32px -14px rgba(0, 0, 0, 0.6);
   --field-bg: rgba(2, 6, 23, 0.55);
-  --focus-ring: rgba(129, 140, 248, 0.24);
   --tick: rgba(165, 180, 252, 0.7);
   --rule: rgba(148, 163, 184, 0.24);
 }
@@ -284,6 +282,13 @@ body {
   100% {
     transform: translateX(100%);
   }
+}
+
+:root.reduce-motion *,
+:root.reduce-motion ::before,
+:root.reduce-motion ::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

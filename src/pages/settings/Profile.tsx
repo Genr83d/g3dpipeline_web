@@ -23,24 +23,26 @@ export default function Profile() {
     <SettingsShell title="Profile" subtitle="How you appear across the pipeline">
       <div className="surface divide-y divide-slate-200/70 overflow-hidden dark:divide-slate-800/80">
         <div className="flex items-center gap-4 p-5">
-          <div className={`flex h-14 w-14 items-center justify-center rounded-lg text-xl font-bold text-white ${
+          <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-lg text-xl font-bold text-white ${
             isAwf
               ? 'bg-secondary shadow-[0_10px_24px_rgba(16,153,109,0.22)]'
               : 'bg-primary shadow-[0_10px_24px_rgba(36,84,216,0.22)]'
           }`}>
-            {isAwf ? <IconUsers className="h-6 w-6" /> : firstName.charAt(0)}
+            {isAwf ? <IconUsers className="h-6 w-6" /> : (firstName.charAt(0) || '?').toUpperCase()}
           </div>
-          <div>
-            <p className="font-display text-lg font-bold">{profile.name || firstName}</p>
+          <div className="min-w-0">
+            <p className="truncate font-display text-lg font-bold">{profile.name || firstName}</p>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {roleLabel(profile.role)} · <span className="capitalize">{profile.status}</span>
             </p>
           </div>
         </div>
         {rows.map(([label, value]) => (
-          <div key={label} className="flex items-center justify-between px-5 py-3 text-sm">
-            <span className="text-slate-500 dark:text-slate-400">{label}</span>
-            <span className="font-medium capitalize">{value}</span>
+          <div key={label} className="flex items-center justify-between gap-4 px-5 py-3 text-sm">
+            <span className="shrink-0 text-slate-500 dark:text-slate-400">{label}</span>
+            <span className={`min-w-0 truncate text-right font-medium ${label === 'Status' ? 'capitalize' : ''}`}>
+              {value}
+            </span>
           </div>
         ))}
       </div>

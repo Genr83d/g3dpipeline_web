@@ -1,7 +1,8 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { MotionConfig } from 'framer-motion';
 import { AuthProvider, useAuth } from './context/AuthProvider';
-import { AppearanceProvider } from './context/AppearanceProvider';
+import { AppearanceProvider, useAppearance } from './context/AppearanceProvider';
 import { ToastProvider } from './components/Toast';
 import { AuthGate } from './routes/AuthGate';
 import { Workspace } from './routes/Workspace';
@@ -103,76 +104,123 @@ function AuthSuspense({ children }: { children: ReactNode }) {
   return <Suspense fallback={<AuthRouteFallback />}>{children}</Suspense>;
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Unhandled application error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="auth-backdrop flex min-h-dvh items-center justify-center p-4">
+          <div className="surface-strong w-full max-w-md space-y-4 p-6 text-center sm:p-8" role="alert">
+            <h1 className="font-display text-xl font-bold">Something went wrong</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              The page hit an unexpected error. Reload to continue where you left off.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-primary w-full"
+            >
+              Reload
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function MotionBridge({ children }: { children: ReactNode }) {
+  const { motionReduced } = useAppearance();
+  return <MotionConfig reducedMotion={motionReduced ? 'always' : 'never'}>{children}</MotionConfig>;
+}
+
 export default function App() {
   return (
-    <AppearanceProvider>
-      <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <AuthGate
-              signedOut={
-                <Routes>
-                  <Route path="/sign-in" element={<AuthSuspense><SignIn /></AuthSuspense>} />
-                  <Route path="/sign-up" element={<AuthSuspense><SignUp /></AuthSuspense>} />
-                  <Route path="/forgot-password" element={<AuthSuspense><ForgotPassword /></AuthSuspense>} />
-                  <Route path="*" element={<Navigate to="/sign-in" replace />} />
-                </Routes>
-              }
-            >
-              <Routes>
-                <Route element={<RoleScopedWorkspace />}>
-                  <Route index element={<RouteSuspense><Jobs /></RouteSuspense>} />
-                  <Route
-                    path="inventory"
-                    element={
-                      <NonAwfOnly>
-                        <RouteSuspense><Inventory /></RouteSuspense>
-                      </NonAwfOnly>
-                    }
-                  />
-                  <Route
-                    path="maintenance"
-                    element={
-                      <NonAwfOnly>
-                        <RouteSuspense><Maintenance /></RouteSuspense>
-                      </NonAwfOnly>
-                    }
-                  />
-                  <Route path="hazards" element={<RouteSuspense><Hazards /></RouteSuspense>} />
-                  <Route path="summary" element={<RouteSuspense><Summary /></RouteSuspense>} />
-                  <Route path="archive" element={<RouteSuspense><Archive /></RouteSuspense>} />
-                  <Route
-                    path="reports"
-                    element={
-                      <ManagerOrAdminOnly>
-                        <RouteSuspense><Reports /></RouteSuspense>
-                      </ManagerOrAdminOnly>
-                    }
-                  />
-                  <Route
-                    path="settings/*"
-                    element={
-                      <Suspense fallback={<SettingsFallback />}>
-                        <Routes>
-                          <Route path="profile" element={<Profile />} />
-                          <Route path="personal" element={<PersonalInfo />} />
-                          <Route path="security" element={<Security />} />
-                          <Route path="appearance" element={<Appearance />} />
-                          <Route path="users" element={<AdminOnly><UserManagement /></AdminOnly>} />
-                          <Route path="help" element={<Help />} />
-                          <Route path="about" element={<About />} />
-                          <Route path="*" element={<Navigate to="/settings/profile" replace />} />
-                        </Routes>
-                      </Suspense>
-                    }
-                  />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Route>
-              </Routes>
-            </AuthGate>
-          </BrowserRouter>
-        </AuthProvider>
-      </ToastProvider>
-    </AppearanceProvider>
+    <AppErrorBoundary>
+      <AppearanceProvider>
+        <MotionBridge>
+          <ToastProvider>
+            <AuthProvider>
+              <BrowserRouter>
+                <AuthGate
+                  signedOut={
+                    <Routes>
+                      <Route path="/sign-in" element={<AuthSuspense><SignIn /></AuthSuspense>} />
+                      <Route path="/sign-up" element={<AuthSuspense><SignUp /></AuthSuspense>} />
+                      <Route path="/forgot-password" element={<AuthSuspense><ForgotPassword /></AuthSuspense>} />
+                      <Route path="*" element={<Navigate to="/sign-in" replace />} />
+                    </Routes>
+                  }
+                >
+                  <Routes>
+                    <Route element={<RoleScopedWorkspace />}>
+                      <Route index element={<RouteSuspense><Jobs /></RouteSuspense>} />
+                      <Route
+                        path="inventory"
+                        element={
+                          <NonAwfOnly>
+                            <RouteSuspense><Inventory /></RouteSuspense>
+                          </NonAwfOnly>
+                        }
+                      />
+                      <Route
+                        path="maintenance"
+                        element={
+                          <NonAwfOnly>
+                            <RouteSuspense><Maintenance /></RouteSuspense>
+                          </NonAwfOnly>
+                        }
+                      />
+                      <Route path="hazards" element={<RouteSuspense><Hazards /></RouteSuspense>} />
+                      <Route path="summary" element={<RouteSuspense><Summary /></RouteSuspense>} />
+                      <Route path="archive" element={<RouteSuspense><Archive /></RouteSuspense>} />
+                      <Route
+                        path="reports"
+                        element={
+                          <ManagerOrAdminOnly>
+                            <RouteSuspense><Reports /></RouteSuspense>
+                          </ManagerOrAdminOnly>
+                        }
+                      />
+                      <Route
+                        path="settings/*"
+                        element={
+                          <Suspense fallback={<SettingsFallback />}>
+                            <Routes>
+                              <Route path="profile" element={<Profile />} />
+                              <Route path="personal" element={<PersonalInfo />} />
+                              <Route path="security" element={<Security />} />
+                              <Route path="appearance" element={<Appearance />} />
+                              <Route path="users" element={<AdminOnly><UserManagement /></AdminOnly>} />
+                              <Route path="help" element={<Help />} />
+                              <Route path="about" element={<About />} />
+                              <Route path="*" element={<Navigate to="/settings/profile" replace />} />
+                            </Routes>
+                          </Suspense>
+                        }
+                      />
+                      <Route path="*" element={<Navigate to="/" replace />} />
+                    </Route>
+                  </Routes>
+                </AuthGate>
+              </BrowserRouter>
+            </AuthProvider>
+          </ToastProvider>
+        </MotionBridge>
+      </AppearanceProvider>
+    </AppErrorBoundary>
   );
 }

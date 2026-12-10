@@ -49,6 +49,7 @@ export default function Archive() {
   const { actor, isAdmin, isManagerOrAdmin } = useAuth();
   const { toast } = useToast();
   const [deleting, setDeleting] = useState<Job | null>(null);
+  const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const [month, setMonth] = useState<ArchiveMonthFilter>(ARCHIVE_ALL_MONTHS);
   const [completedBy, setCompletedBy] =
     useState<ArchiveCompletedByFilter>(ARCHIVE_ALL_COMPLETERS);
@@ -59,17 +60,18 @@ export default function Archive() {
   const completedByOptions = useMemo(() => archiveCompletedByOptions(archived), [archived]);
 
   // Restoring or deleting the last job of the month (or person) in view
-  // empties it while the user is looking at it. Falling back during this
-  // render — rather than in an effect — means a select never paints a value
-  // no option carries. Job types are fixed, so that filter never falls back.
-  if (!isArchiveMonthAvailable(month, monthOptions)) setMonth(ARCHIVE_ALL_MONTHS);
-  if (!isArchiveCompletedByAvailable(completedBy, completedByOptions)) {
-    setCompletedBy(ARCHIVE_ALL_COMPLETERS);
-  }
+  // empties it while the user is looking at it. Derive the effective filter
+  // without mutating state during render so selects always carry a valid option.
+  const effectiveMonth = isArchiveMonthAvailable(month, monthOptions)
+    ? month
+    : ARCHIVE_ALL_MONTHS;
+  const effectiveCompletedBy = isArchiveCompletedByAvailable(completedBy, completedByOptions)
+    ? completedBy
+    : ARCHIVE_ALL_COMPLETERS;
 
   const filters = useMemo(
-    () => ({ month, completedBy, jobType }),
-    [month, completedBy, jobType],
+    () => ({ month: effectiveMonth, completedBy: effectiveCompletedBy, jobType }),
+    [effectiveMonth, effectiveCompletedBy, jobType],
   );
   const visible = useMemo(() => filterArchivedJobs(archived, filters), [archived, filters]);
 
@@ -80,11 +82,19 @@ export default function Archive() {
   }
 
   async function handleRestore(jobId: string, name: string) {
+    if (restoringIds.has(jobId)) return;
+    setRestoringIds((prev) => new Set(prev).add(jobId));
     try {
       await restoreJob(actor!, jobId);
       toast(`“${name}” is back in the pipeline.`, 'success');
     } catch (err) {
       toast(errorMessage(err), 'error');
+    } finally {
+      setRestoringIds((prev) => {
+        const next = new Set(prev);
+        next.delete(jobId);
+        return next;
+      });
     }
   }
 
@@ -112,8 +122,8 @@ export default function Archive() {
                 tour="archive-month-filter"
                 label="Filter by completion month"
                 icon={IconCalendar}
-                active={month !== ARCHIVE_ALL_MONTHS}
-                value={month}
+                active={effectiveMonth !== ARCHIVE_ALL_MONTHS}
+                value={effectiveMonth}
                 onChange={(value) => setMonth(value as ArchiveMonthFilter)}
               >
                 <option value={ARCHIVE_ALL_MONTHS}>{ARCHIVE_ALL_MONTHS_LABEL}</option>
@@ -128,8 +138,8 @@ export default function Archive() {
                 tour="archive-completed-by-filter"
                 label="Filter by who completed the job"
                 icon={IconUser}
-                active={completedBy !== ARCHIVE_ALL_COMPLETERS}
-                value={completedBy}
+                active={effectiveCompletedBy !== ARCHIVE_ALL_COMPLETERS}
+                value={effectiveCompletedBy}
                 onChange={(value) => setCompletedBy(value as ArchiveCompletedByFilter)}
               >
                 <option value={ARCHIVE_ALL_COMPLETERS}>{ARCHIVE_ALL_COMPLETERS_LABEL}</option>
@@ -201,7 +211,11 @@ export default function Archive() {
               <JobCard
                 key={job.id}
                 job={job}
-                onRestore={isManagerOrAdmin ? (j) => void handleRestore(j.id, j.name) : undefined}
+                onRestore={
+                  isManagerOrAdmin && !restoringIds.has(job.id)
+                    ? (j) => void handleRestore(j.id, j.name)
+                    : undefined
+                }
                 onDelete={isAdmin ? setDeleting : undefined}
               />
             ))}

@@ -54,6 +54,7 @@ export function JobConfirmDialog({
       await onConfirm();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
       setBusy(false);
     }
   }

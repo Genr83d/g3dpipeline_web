@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useAuth } from '../context/AuthProvider';
 import {
   useHazardsOutlet,
@@ -10,7 +10,6 @@ import { useToast } from '../components/Toast';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../components/PageHeader';
 import { Skeleton, StatCardSkeleton } from '../components/Skeleton';
-import { Spinner } from '../components/Spinner';
 import { IconCloudOff, IconDownload } from '../components/icons';
 import { errorMessage } from '../lib/format';
 import { buildReport, type ReportData } from '../lib/reportData';
@@ -75,6 +74,7 @@ export default function Reports() {
   );
   const [customEnd, setCustomEnd] = useState(() => dayKey(today));
   const [busy, setBusy] = useState(false);
+  const kindButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
 
   const loading =
     jobsState.loading || inventoryState.loading || machinesState.loading || hazardsState.loading;
@@ -91,14 +91,29 @@ export default function Reports() {
   const lastMonth = year === today.getFullYear() ? today.getMonth() + 1 : 12;
   const lastQuarter = year === today.getFullYear() ? Math.floor(today.getMonth() / 3) + 1 : 4;
 
+  const customSpanDays = (() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(customStart) || !/^\d{4}-\d{2}-\d{2}$/.test(customEnd)) {
+      return Number.NaN;
+    }
+    const [sy, sm, sd] = customStart.split('-').map(Number);
+    const [ey, em, ed] = customEnd.split('-').map(Number);
+    const startMs = new Date(sy, sm - 1, sd).getTime();
+    const endMs = new Date(ey, em - 1, ed).getTime();
+    return Math.round((endMs - startMs) / 86_400_000) + 1;
+  })();
+
   const customError =
     !customStart || !customEnd
       ? 'Choose both a start and an end date.'
-      : customStart > customEnd
-        ? 'The start date must be on or before the end date.'
-        : customStart > dayKey(today)
-          ? 'The range cannot start in the future.'
-          : null;
+      : customStart < '2020-01-01' || customEnd > '2100-12-31' || !Number.isFinite(customSpanDays)
+        ? 'Choose valid dates between 2020 and 2100.'
+        : customStart > customEnd
+          ? 'The start date must be on or before the end date.'
+          : customStart > dayKey(today)
+            ? 'The range cannot start in the future.'
+            : customSpanDays > 1830
+              ? 'Custom date ranges cannot span more than 5 years.'
+              : null;
 
   const period = useMemo<ReportPeriod | null>(() => {
     switch (kind) {
@@ -177,7 +192,10 @@ export default function Reports() {
     >
       {busy ? (
         <>
-          <Spinner className="h-4 w-4 border-2 border-white/30 border-t-white" />
+          <span
+            aria-hidden
+            className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+          />
           Preparing PDF…
         </>
       ) : (
@@ -229,15 +247,34 @@ export default function Reports() {
               aria-label="Period type"
               className="grid grid-cols-4 gap-0 rounded border border-slate-200/70 bg-white/45 p-1 dark:border-slate-800/80 dark:bg-slate-900/55 sm:inline-grid"
             >
-              {KIND_OPTIONS.map((option) => {
+              {KIND_OPTIONS.map((option, index) => {
                 const active = kind === option.value;
+                const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+                  let nextIndex: number | null = null;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    nextIndex = (index + 1) % KIND_OPTIONS.length;
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    nextIndex = (index - 1 + KIND_OPTIONS.length) % KIND_OPTIONS.length;
+                  } else if (e.key === 'Home') {
+                    nextIndex = 0;
+                  } else if (e.key === 'End') {
+                    nextIndex = KIND_OPTIONS.length - 1;
+                  }
+                  if (nextIndex === null) return;
+                  e.preventDefault();
+                  setKind(KIND_OPTIONS[nextIndex].value);
+                  kindButtonsRef.current[nextIndex]?.focus();
+                };
                 return (
                   <button
                     key={option.value}
+                    ref={(el) => { kindButtonsRef.current[index] = el; }}
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    tabIndex={active ? 0 : -1}
                     onClick={() => setKind(option.value)}
+                    onKeyDown={onKeyDown}
                     className={`rounded-sm px-3 py-1.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none sm:px-5 ${
                       active
                         ? 'bg-primary text-white shadow-sm hc:outline-2 hc:outline-current'
@@ -259,6 +296,7 @@ export default function Reports() {
                       type="date"
                       className="field"
                       value={customStart}
+                      min="2020-01-01"
                       max={dayKey(today)}
                       aria-invalid={customError ? true : undefined}
                       onChange={(e) => setCustomStart(e.target.value)}
@@ -270,7 +308,8 @@ export default function Reports() {
                       type="date"
                       className="field"
                       value={customEnd}
-                      min={customStart || undefined}
+                      min={customStart || '2020-01-01'}
+                      max="2100-12-31"
                       aria-invalid={customError ? true : undefined}
                       onChange={(e) => setCustomEnd(e.target.value)}
                     />

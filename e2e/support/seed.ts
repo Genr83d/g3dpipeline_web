@@ -17,8 +17,6 @@ import {
 
 export const PASSWORD = 'e2e-Passw0rd!';
 
-export type SeedRole = 'admin' | 'manager' | 'staff' | 'awf';
-
 export const ACCOUNTS = {
   admin: { email: 'admin@e2e.test', name: 'Ada Admin', role: 'admin' },
   manager: { email: 'manager@e2e.test', name: 'Morgan Manager', role: 'manager' },

@@ -43,40 +43,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => onAuthStateChanged(auth, setAuthUser), []);
 
+  const authUid = authUser === undefined ? undefined : (authUser?.uid ?? null);
+
   useEffect(() => {
-    if (!authUser) {
-      setProfile(authUser === null ? null : undefined);
+    if (!authUid) {
+      setProfile(authUid === null ? null : undefined);
       setProfileError(false);
       return;
     }
     let disposed = false;
+    let settled = false;
     setProfile(undefined);
     setProfileError(false);
+    // If the backend is unreachable on a cold cache, watchUser stays silent
+    // rather than reporting a false "missing doc"; surface an error after a
+    // generous grace period so the user is never trapped on an endless spinner.
+    const coldCacheTimer = window.setTimeout(() => {
+      if (disposed || settled) return;
+      setProfile(null);
+      setProfileError(true);
+    }, 15_000);
     const unsubscribe = watchUser(
-      authUser.uid,
+      authUid,
       (user) => {
         if (disposed) return;
+        settled = true;
+        window.clearTimeout(coldCacheTimer);
         setProfile(user);
         setProfileError(false);
       },
       () => {
         if (disposed) return;
+        settled = true;
+        window.clearTimeout(coldCacheTimer);
         setProfile(null);
         setProfileError(true);
       },
     );
     return () => {
       disposed = true;
+      window.clearTimeout(coldCacheTimer);
       unsubscribe();
     };
-  }, [authUser]);
+  }, [authUid]);
 
   const value = useMemo<AuthState>(() => {
-    const firstName = authUser ? deriveFirstName(authUser) : '';
+    const profileFirstName =
+      profile?.firstName?.trim() || profile?.name?.trim().split(/\s+/)[0] || '';
+    const firstName = profileFirstName || (authUser ? deriveFirstName(authUser) : '');
     const isActive = profile?.status === 'active';
     const isAdmin = isActive && profile?.role === 'admin';
     const isManagerOrAdmin = isActive && (profile?.role === 'manager' || profile?.role === 'admin');
-    const displayName = profile?.name || authUser?.displayName?.trim() || authUser?.email || firstName;
+    const displayName =
+      profile?.name?.trim() || authUser?.displayName?.trim() || authUser?.email || firstName;
     const actor: Actor | null =
       authUser && isActive
         ? { uid: authUser.uid, firstName, displayName, email: authUser.email ?? '' }
@@ -99,7 +118,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth(): AuthState {
   return useContext(AuthContext);
 }

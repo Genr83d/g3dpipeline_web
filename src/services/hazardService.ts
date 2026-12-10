@@ -8,8 +8,8 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
-  updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -84,11 +84,16 @@ export async function updateHazardDetails(
   hazard: Hazard,
   input: HazardInput,
 ): Promise<void> {
-  if (!canEditHazard(hazard, actor)) throw new Error('You can no longer edit this report.');
-  await updateDoc(doc(db, 'hazards', hazard.id), { ...details(input), ...stamp(actor) });
+  const patch = details(input);
+  const ref = doc(db, 'hazards', hazard.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This hazard report no longer exists.');
+    const live = parseHazard(snap.id, snap.data());
+    if (!canEditHazard(live, actor)) throw new Error('You can no longer edit this report.');
+    tx.update(ref, { ...patch, ...stamp(actor) });
+  });
 }
-
-export { userDisplayName };
 
 /** Hands the hazard to `assignee`, or clears the assignment when null. */
 export async function assignHazard(
@@ -96,35 +101,48 @@ export async function assignHazard(
   hazard: Hazard,
   assignee: AppUser | null,
 ): Promise<void> {
-  if (!canAssignHazard(hazard, actor)) throw new Error('Only managers and admins assign hazards.');
   if (assignee && assignee.status !== 'active') {
     throw new Error('Hazards can only go to active accounts.');
   }
-  await updateDoc(doc(db, 'hazards', hazard.id), {
-    ...(assignee
-      ? {
-          assignedToUid: assignee.uid,
-          assignedToName: userDisplayName(assignee),
-          assignedByUid: actor.uid,
-          assignedByName: actorDisplayName(actor),
-          assignedAt: serverTimestamp(),
-        }
-      : {
-          assignedToUid: '',
-          assignedToName: '',
-          assignedByUid: deleteField(),
-          assignedByName: deleteField(),
-          assignedAt: deleteField(),
-        }),
-    ...stamp(actor),
+  const ref = doc(db, 'hazards', hazard.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This hazard report no longer exists.');
+    const live = parseHazard(snap.id, snap.data());
+    if (!canAssignHazard(live, actor)) throw new Error('Only managers and admins assign hazards.');
+    if (live.status === 'resolved') throw new Error('Reopen this hazard before changing who is assigned.');
+    tx.update(ref, {
+      ...(assignee
+        ? {
+            assignedToUid: assignee.uid,
+            assignedToName: userDisplayName(assignee),
+            assignedByUid: actor.uid,
+            assignedByName: actorDisplayName(actor),
+            assignedAt: serverTimestamp(),
+          }
+        : {
+            assignedToUid: '',
+            assignedToName: '',
+            assignedByUid: deleteField(),
+            assignedByName: deleteField(),
+            assignedAt: deleteField(),
+          }),
+      ...stamp(actor),
+    });
   });
 }
 
 export async function startHazard(actor: HazardActor, hazard: Hazard): Promise<void> {
-  if (!canWorkHazard(hazard, actor) || hazard.status !== 'open') {
-    throw new Error('This hazard cannot be started.');
-  }
-  await updateDoc(doc(db, 'hazards', hazard.id), { status: 'inProgress', ...stamp(actor) });
+  const ref = doc(db, 'hazards', hazard.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This hazard report no longer exists.');
+    const live = parseHazard(snap.id, snap.data());
+    if (!canWorkHazard(live, actor) || live.status !== 'open') {
+      throw new Error('This hazard cannot be started.');
+    }
+    tx.update(ref, { status: 'inProgress', ...stamp(actor) });
+  });
 }
 
 export async function resolveHazard(
@@ -132,30 +150,42 @@ export async function resolveHazard(
   hazard: Hazard,
   resolutionNote: string,
 ): Promise<void> {
-  if (!canWorkHazard(hazard, actor)) {
-    throw new Error('Only the assignee or a manager can resolve this.');
-  }
   const error = validateResolutionNote(resolutionNote);
   if (error) throw new Error(error);
-  await updateDoc(doc(db, 'hazards', hazard.id), {
-    status: 'resolved',
-    resolutionNote: resolutionNote.trim(),
-    resolvedAt: serverTimestamp(),
-    resolvedByUid: actor.uid,
-    resolvedByName: actorDisplayName(actor),
-    ...stamp(actor),
+  const ref = doc(db, 'hazards', hazard.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This hazard report no longer exists.');
+    const live = parseHazard(snap.id, snap.data());
+    if (!canWorkHazard(live, actor)) {
+      throw new Error('Only the assignee or a manager can resolve this.');
+    }
+    tx.update(ref, {
+      status: 'resolved',
+      resolutionNote: resolutionNote.trim(),
+      resolvedAt: serverTimestamp(),
+      resolvedByUid: actor.uid,
+      resolvedByName: actorDisplayName(actor),
+      ...stamp(actor),
+    });
   });
 }
 
 export async function reopenHazard(actor: HazardActor, hazard: Hazard): Promise<void> {
-  if (!canReopenHazard(hazard, actor)) throw new Error('Only managers and admins reopen hazards.');
-  await updateDoc(doc(db, 'hazards', hazard.id), {
-    status: 'open',
-    resolutionNote: deleteField(),
-    resolvedAt: deleteField(),
-    resolvedByUid: deleteField(),
-    resolvedByName: deleteField(),
-    ...stamp(actor),
+  const ref = doc(db, 'hazards', hazard.id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('This hazard report no longer exists.');
+    const live = parseHazard(snap.id, snap.data());
+    if (!canReopenHazard(live, actor)) throw new Error('Only managers and admins reopen hazards.');
+    tx.update(ref, {
+      status: 'open',
+      resolutionNote: deleteField(),
+      resolvedAt: deleteField(),
+      resolvedByUid: deleteField(),
+      resolvedByName: deleteField(),
+      ...stamp(actor),
+    });
   });
 }
 

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Link, NavLink, Outlet, useNavigate, useOutletContext } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link, NavLink, Outlet, useOutletContext } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useJobs, type JobsState } from '../hooks/useJobs';
 import { useJobAutoCompletion } from '../hooks/useJobAutoCompletion';
@@ -40,7 +40,6 @@ export interface WorkspaceOutletState {
 export function Workspace() {
   const { isActive, profile, actor, assigner } = useAuth();
   const { motionReduced } = useAppearance();
-  const navigate = useNavigate();
   const role = profile?.role ?? 'staff';
   const roleKey = profile ? `${profile.uid}:${profile.role}` : 'inactive';
   const isAwf = role === 'awf';
@@ -53,23 +52,16 @@ export function Workspace() {
   const urgentHazards = hazardsState.hazards.filter(isUrgentHazard).length;
   const downMachines = machinesState.machines.filter(isMachineDown).length;
   const visibleTabs = isAwf ? awfTabs : tabs;
-  const redirectedAwfEntry = useRef(false);
 
-  // A keyed Workspace remounts for every live role change. On an AWF mount,
-  // select Jobs once; subsequent AWF navigation to Summary/Archive is allowed.
-  useEffect(() => {
-    if (!redirectedAwfEntry.current && isActive && isAwf) {
-      redirectedAwfEntry.current = true;
-      navigate('/', { replace: true });
-    }
-  }, [isActive, isAwf, navigate, roleKey]);
-
-  const outletState: WorkspaceOutletState = {
-    jobs: jobsState,
-    inventory: inventoryState,
-    machines: machinesState,
-    hazards: hazardsState,
-  };
+  const outletState = useMemo<WorkspaceOutletState>(
+    () => ({
+      jobs: jobsState,
+      inventory: inventoryState,
+      machines: machinesState,
+      hazards: hazardsState,
+    }),
+    [jobsState, inventoryState, machinesState, hazardsState],
+  );
 
   return (
     <div className="relative min-h-dvh">
@@ -101,7 +93,9 @@ export function Workspace() {
                 aria-label={
                   tab.to === '/hazards' && urgentHazards > 0
                     ? `${tab.label}, ${urgentHazards} urgent`
-                    : undefined
+                    : tab.to === '/maintenance' && downMachines > 0
+                      ? `${tab.label}, ${downMachines} down`
+                      : undefined
                 }
                 className="relative shrink-0 grow rounded-sm px-1 py-1.5 text-center text-[0.8125rem] min-[380px]:px-1.5 font-semibold focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none sm:grow-0 sm:px-4 sm:text-sm"
               >
