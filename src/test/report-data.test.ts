@@ -284,6 +284,33 @@ describe('audit regressions', () => {
     });
     expect(report.downtime.meanRepairHours).toBe(0);
   });
+
+  it('upgrades a first-name-only completer to their full name when merging team rows by UID', () => {
+    const base = fixtureJobs[0];
+    const mobileFirstName = {
+      ...base,
+      id: 'mobile-first',
+      status: 'completed' as const,
+      completedAt: new Date(2026, 9, 2, 12),
+      completedByUid: 'u-alex',
+      completedByName: 'Alex',
+      assignedToUid: 'u-alex',
+      assignedToName: 'Alex Griffiths',
+      collaborators: [{ uid: 'u-alex', name: 'Alex Griffiths', role: 'staff' as const }],
+    };
+    const report = buildReport({
+      jobs: [mobileFirstName],
+      materials: [],
+      machines: [],
+      hazards: [],
+      period: { kind: 'month', year: 2026, month: 10 },
+      now: new Date(2026, 9, 8, 12),
+      generatedBy: 'Tester',
+    });
+    expect(report.team).toHaveLength(1);
+    expect(report.team[0].name).toBe('Alex Griffiths');
+    expect(report.team[0].completed).toBe(1);
+  });
 });
 
 describe('report period state', () => {

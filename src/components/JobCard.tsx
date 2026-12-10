@@ -237,6 +237,7 @@ const statusTicks: Readonly<Record<'overdue' | Job['status'], string>> = {
 
 export function JobCard({
   job,
+  completedByLabel,
   onStart,
   onComplete,
   onEdit,
@@ -247,6 +248,9 @@ export function JobCard({
   onUpdateSectionProgress,
 }: {
   job: Job;
+  /** Optional resolved display name for the completer (e.g. full profile name
+   *  from Archive's UID deduplication when a legacy job recorded a first name). */
+  completedByLabel?: string;
   onStart?: (job: Job) => void;
   onComplete?: (job: Job) => void;
   onEdit?: (job: Job) => void;
@@ -426,7 +430,7 @@ export function JobCard({
       <div className="text-sm text-slate-600 dark:text-slate-300">
         {isCompleted && (
           <SpecRow icon={<IconCheck className="h-4 w-4 shrink-0 text-secondary dark:text-emerald-300" />} label="Completed by">
-            {job.completedByName || '—'}
+            {completedByLabel || job.completedByName || '—'}
             {job.autoCompleted && ' (auto, end of day)'}
           </SpecRow>
         )}
